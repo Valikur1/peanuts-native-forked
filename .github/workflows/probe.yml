@@ -1,0 +1,20 @@
+name: probe
+on:
+  push:
+    branches: ['**']
+    paths: ['.probe/**']
+permissions:
+  contents: write
+jobs:
+  p:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: post
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "login:"; gh api user -q .login || echo "gh api user failed: $?"
+          echo "perms:"; gh api repos/$GITHUB_REPOSITORY -q '.permissions' || echo failed
+          printf 'probe from CI: permissions test, run %s\n' "$GITHUB_RUN_ID" > /tmp/body.md
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/comments" -X POST -f "body=@/tmp/body.md" && echo POSTED || echo "POST FAILED rc=$?"
