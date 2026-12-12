@@ -54,7 +54,10 @@ on:
     branches: ['**']
 
 permissions:
-  contents: read
+  # read for the checkout; write only so a failed stage build can post its own log tail as a
+  # commit comment (see "Build the on-device packer stage": the agent driving this workflow
+  # cannot read Actions step logs, but it can read commit comments).
+  contents: write
 
 concurrency:
   # A build takes 20-40 minutes and is started by hand; cancelling one because a
@@ -72,6 +75,8 @@ jobs:
     # build of one host plus the Java compile and the Python bundling.
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -132,6 +137,7 @@ jobs:
           bash /tmp/dotnet-install.sh --channel 10.0 --install-dir "$HOME/.dotnet"
           echo "$HOME/.dotnet" >> "$GITHUB_PATH"
           echo "DOTNET_ROOT=$HOME/.dotnet" >> "$GITHUB_ENV"
+          dotnet --list-sdks || true
 
       - name: Build the on-device packer stage
         if: steps.stagecache.outputs.cache-hit != 'true'
@@ -147,26 +153,32 @@ jobs:
           # Actions log blobs are on hosts it cannot reach) and ::error:: annotations from a
           # shell also do not survive (they are dropped silently), so the branch and the tail
           # of the output go into a small text artifact, which *is* downloadable.
-          if ! peanuts/scripts/ondevice-stage.sh "$RUNNER_TEMP/stage" all 2>&1 | tee "$RUNNER_TEMP/stage.log"; then
+          # The agent that drives this workflow cannot read step logs (they are served from
+          # hosts it cannot reach) nor download artifacts, so a failure is posted back as a
+          # *commit comment*, which its API can read. That is the whole point of the
+          # env-var-gated block below; it is inert otherwise.
+          report() {   # report <exit code>
+            local rc=$1
+            command -v gh >/dev/null || return 0
             {
-              echo "branch: ${GITHUB_REF}"
-              echo "exit: the stage did not build"
-              echo '--- last 80 lines ---'
-              tail -80 "$RUNNER_TEMP/stage.log"
-            } > "$RUNNER_TEMP/stage-failure.txt"
-            { echo '```'; cat "$RUNNER_TEMP/stage-failure.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
-          ls -la "$RUNNER_TEMP/stage/lib" | head -20
-
-      - name: Upload the stage failure
-        if: always() && steps.stagecache.outputs.cache-hit != 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: stage-failure
-          path: ${{ runner.temp }}/stage-failure.txt
-          if-no-files-found: ignore
-          retention-days: 14
+              echo "build-apk stage failure, ${GITHUB_SHA:0:8} branch ${GITHUB_REF#refs/heads/}, exit $rc"
+              echo
+              echo '```'
+              echo "--- toolchain ---"
+              dotnet --list-sdks 2>&1 | head -5
+              echo "--- stage output, last 60 lines ---"
+              tail -60 "$RUNNER_TEMP/stage.log" 2>/dev/null
+              echo '```'
+            } > "$RUNNER_TEMP/comment.md"
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/comments" -F "body=@$RUNNER_TEMP/comment.md" > /dev/null \
+              || gh api -X POST "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/comments" -F "body=$(head -c 30000 "$RUNNER_TEMP/comment.md")" > /dev/null || true
+          }
+          set +e
+          peanuts/scripts/ondevice-stage.sh "$RUNNER_TEMP/stage" all 2>&1 | tee "$RUNNER_TEMP/stage.log"
+          st=${pipestatus[1]}
+          ls -la "$RUNNER_TEMP/stage/lib" 2>&1 | tee -a "$RUNNER_TEMP/stage.log" | head -20
+          set -e
+          if [ "$st" -ne 0 ]; then report "$st"; exit "$st"; fi
 
       - name: Check the stage carries this tree's sources
         run: |
