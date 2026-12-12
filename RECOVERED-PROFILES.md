@@ -8,6 +8,16 @@ Both are **bring-up only**: neither has a `readiness.tsv`, so neither was ever b
 against a test. Do not describe them as working, and do not add them to `nxGames` /
 `peanuts/release-titles.txt` without doing that work first.
 
+> **2026-12-12, the owner's decision (supersedes the rule above for DQ Monsters only):**
+> `01000F1021FB0000` is in `nxGames` and `peanuts/release-titles.txt` as of 0.2.1, at the owner's
+> instruction, so that the Android packer's `tools.zip` carries its profile. The packer reads a
+> game's tables from `dm/games/<title ID>/` inside `tools.zip` and from nowhere else
+> (`shader_split.py` loads one profile by `DM_GAME`), so a game outside `nxGames` cannot be built on
+> the phone whatever else the app has — the DQ build failed at "Finding the shaders" for exactly
+> that reason, after the `uepak.py` container fix landed. It ships listed but untested: no
+> `readiness.tsv`, no bring-up run. `01008EE0177A8000` is still out (a typo'd duplicate, see below),
+> and so are Puyo Puyo Tetris 2 `010038E011940000` and Suikoden I&II `01004BD017080000`.
+
 ## Source
 
 | | |
