@@ -1,0 +1,175 @@
+# PEANUTS: build the APK on a GitHub-hosted runner, where the Android NDK is available.
+#
+# Why this exists: libnxhost.so / libnxlaunch.so / libnximport.so are native (NDK
+# 28.2.13676358 + CMake), and the machine the fork was being repacked on had no NDK
+# (dl.google.com is unreachable there, and no npm or PyPI package carries one). A
+# GitHub runner downloads the SDK and NDK from dl.google.com normally, so this is the
+# only place the native half can be built.
+#
+# The first run is deliberately a proof, not a product: it builds unmodified `main`
+# and reports whether the native libraries come out at all. Signing, kits and the
+# Python bundling stay undecided until that answer is known.
+#
+# Two facts that shape the job below:
+#   * nxGames lists ~198 titles. With the per-title host (the default) CMake builds one
+#     libnxhost_<ID>.so + libnxlaunch_<ID>.so per game, so an all-titles build without
+#     the generic host is 198 native builds. -PnxGenericHost=true builds one pair.
+#   * -PnxKits=remote needs the generic host and the native pack engine, so
+#     nxGenericHost=true keeps that door open for later.
+#
+# Actions are pinned to commit SHAs, as the repo's other workflows are. The four
+# third-party steps below use version tags; pin them before this becomes a release
+# path (the security rule in CONTRIBUTING.md).
+name: build-apk
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'one = a single game (fast proof); all = every title in gradle.properties'
+        type: choice
+        options:
+          - one
+          - all
+        default: one
+      title_id:
+        description: 'When mode=one: the title ID to build'
+        required: false
+        default: '01007EF00011E000'
+      pack_engine:
+        description: 'fake = simulated packer (proves the native half builds); native = needs a prebuilt stage'
+        type: choice
+        options:
+          - fake
+          - native
+        default: fake
+      generic_host:
+        description: 'Build one libnxhost.so for all titles (-PnxGenericHost=true)'
+        type: boolean
+        default: true
+  push:
+    # Any branch that touches this file, so the workflow can be started by pushing it
+    # rather than only from the default branch's Actions tab (a workflow_dispatch run
+    # needs the file on the default branch, where the fork's rules may not allow it).
+    branches: ['dev2']
+
+permissions:
+  contents: read
+
+concurrency:
+  # A build takes 20-40 minutes and is started by hand; cancelling one because a
+  # later push touched this file throws away the run. Queue instead of cancelling.
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NDK_VERSION: '28.2.13676358'
+
+jobs:
+  apk:
+    name: assembleDebug
+    # 4 cores / 16 GB. The native build is the long pole: 60 min covers a cold CMake
+    # build of one host plus the Java compile and the Python bundling.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0   # build.gradle reads the commit and branch for NX_COMMIT/NX_BRANCH
+
+      # The repository's tree needs Python 3.12+: dm/games/game.py uses an f-string with
+      # a backslash inside the expression (line 472), which is a SyntaxError on 3.11 and
+      # earlier. android/environment.yml pins 3.14 for the packer; the native build only
+      # needs the generators (game.py, gen_runtime_profile.py) to run, so 3.12 is the
+      # floor. Pinned explicitly rather than relying on the runner's default.
+      - name: Set up Python
+        uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
+        with:
+          python-version: '3.12'
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # Installs the Android command-line tools and SDK and makes sdkmanager available.
+      - name: Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+
+      # AGP would fetch the NDK named in build.gradle by itself; doing it here fails
+      # fast and clearly when the version is not published or the disk is short.
+      - name: Android NDK and CMake
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager --install "ndk;${NDK_VERSION}" "cmake;3.22.1"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+          ls "$ANDROID_HOME/ndk/${NDK_VERSION}" | head
+
+      - name: Show the disk before the build
+        run: df -h "$RUNNER_TEMP" .
+
+      - name: Build
+        working-directory: android/app
+        env:
+          # PEANUTS: github.event.inputs, not inputs.*. inputs.* is only populated for
+          # workflow_dispatch; on a push it is null, and GitHub coerces null == false to
+          # TRUE, so `inputs.generic_host == false && 'false' || 'true'` evaluated to
+          # 'false' and a push run built a per-title host (libnxhost_<ID>.so) instead of
+          # the generic one (run 48994114180's artifact proved it). event.inputs is an
+          # empty string when absent, so `||` falls through to the defaults below.
+          MODE: ${{ github.event.inputs.mode || 'one' }}
+          TITLE_ID: ${{ github.event.inputs.title_id || '01007EF00011E000' }}
+          GENERIC: ${{ github.event.inputs.generic_host || 'true' }}
+          PACK_ENGINE: ${{ github.event.inputs.pack_engine || 'fake' }}
+        run: |
+          set -euo pipefail
+          ARGS=()
+          if [ "$MODE" = "one" ]; then
+            ARGS+=("-PnxGames=$TITLE_ID")
+          fi
+          if [ "$GENERIC" = "false" ] && [ "$MODE" = "all" ]; then
+            echo "::error::all titles with a per-title host is ~198 native builds; turn generic_host on"
+            exit 1
+          fi
+          ARGS+=("-PnxGenericHost=$GENERIC")
+          # PEANUTS: build.gradle defaults nxPackEngine to 'native', which demands a
+          # prebuilt on-device packer stage (android/ondevice/build.sh, normally made on
+          # the author's Mac). 'fake' builds a simulated packer and needs no stage, so it
+          # is what proves the CMake/native half compiles at all.
+          ARGS+=("-PnxPackEngine=$PACK_ENGINE")
+          echo "gradlew ${ARGS[*]} assembleDebug"
+          ./gradlew "${ARGS[@]}" assembleDebug --stacktrace --no-daemon
+
+      # The proof this workflow exists for: did the NDK produce .so files at all?
+      - name: Report the native libraries
+        if: always()
+        run: |
+          set -euo pipefail
+          found=0
+          while IFS= read -r f; do
+            found=$((found + 1))
+            printf '%10s  %s\n' "$(stat -c%s "$f")" "$f"
+          done < <(find android/app/build -name '*.so' -type f 2>/dev/null | sort)
+          echo "native libraries: $found"
+
+      - name: Upload APK
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: peanuts-apk-dev2
+          path: android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      # Uploaded even when the APK step fails, so the .so comparison can still be made.
+      - name: Upload the native libraries
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: native-libs-dev2
+          path: android/app/build/**/*.so
+          if-no-files-found: warn
+          retention-days: 14
