@@ -143,42 +143,40 @@ jobs:
         if: steps.stagecache.outputs.cache-hit != 'true'
         env:
           MSBuildEnableWorkloadResolver: 'false'
-          # PEANUTS: build.sh verifies each download with `shasum -a 256` (android/ondevice/build.sh
-          # fetch()). Ubuntu's perl ships shasum; if a runner ever lacks it the stage dies at
-          # the first fetch with "[RED] ... SHA-256 mismatch". Fail with a message that says so.
         run: |
           set -euo pipefail
           command -v shasum >/dev/null || sudo apt-get install -y -qq libdigest-sha-perl > /dev/null
-          # The step's log is not readable from the build agent that runs this workflow (the
-          # Actions log blobs are on hosts it cannot reach) and ::error:: annotations from a
-          # shell also do not survive (they are dropped silently), so the branch and the tail
-          # of the output go into a small text artifact, which *is* downloadable.
+          LOG="$RUNNER_TEMP/stage.log"
           # The agent that drives this workflow cannot read step logs (they are served from
-          # hosts it cannot reach) nor download artifacts, so a failure is posted back as a
-          # *commit comment*, which its API can read. That is the whole point of the
-          # env-var-gated block below; it is inert otherwise.
-          report() {   # report <exit code>
+          # hosts it cannot reach) and cannot download artifacts, so a failure is posted back
+          # as a *commit comment*, which its API can read. Inert unless the build fails.
+          report() {
             local rc=$1
-            command -v gh >/dev/null || return 0
             {
-              echo "build-apk stage failure, ${GITHUB_SHA:0:8} branch ${GITHUB_REF#refs/heads/}, exit $rc"
+              echo "build-apk: the on-device packer stage failed (exit $rc), commit ${GITHUB_SHA:0:8}"
               echo
               echo '```'
-              echo "--- toolchain ---"
+              echo "--- shells ---"
+              zsh --version 2>&1 | head -1
+              bash --version 2>&1 | head -1
+              echo "--- dotnet ---"
               dotnet --list-sdks 2>&1 | head -5
-              echo "--- stage output, last 60 lines ---"
-              tail -60 "$RUNNER_TEMP/stage.log" 2>/dev/null
+              echo "--- stage output, last 80 lines ---"
+              tail -80 "$LOG" 2>/dev/null || echo "(no stage output)"
               echo '```'
-            } > "$RUNNER_TEMP/comment.md"
-            gh api -X POST "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/comments" -F "body=@$RUNNER_TEMP/comment.md" > /dev/null \
-              || gh api -X POST "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/comments" -F "body=$(head -c 30000 "$RUNNER_TEMP/comment.md")" > /dev/null || true
+            } > "$RUNNER_TEMP/comment.md" 2>/dev/null || true
+            command -v gh >/dev/null && gh api -X POST "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/comments" \
+              -F "body=@$RUNNER_TEMP/comment.md" > /dev/null 2>&1 \
+              || true
           }
+          # Any exit from here on posts the log tail. (An earlier version read ${pipestatus[1]},
+          # a zsh array: under this step's bash it aborted before it could report anything.)
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then report "$rc"; fi' EXIT
           set +e
-          peanuts/scripts/ondevice-stage.sh "$RUNNER_TEMP/stage" all 2>&1 | tee "$RUNNER_TEMP/stage.log"
-          st=${pipestatus[1]}
-          ls -la "$RUNNER_TEMP/stage/lib" 2>&1 | tee -a "$RUNNER_TEMP/stage.log" | head -20
-          set -e
-          if [ "$st" -ne 0 ]; then report "$st"; exit "$st"; fi
+          peanuts/scripts/ondevice-stage.sh "$RUNNER_TEMP/stage" all 2>&1 | tee "$LOG"
+          st=${PIPESTATUS[0]}
+          ls -la "$RUNNER_TEMP/stage/lib" 2>&1 | tee -a "$LOG" | head -20
+          exit "$st"
 
       - name: Check the stage carries this tree's sources
         run: |
