@@ -197,15 +197,25 @@ jobs:
           # 'false' and a push run built a per-title host (libnxhost_<ID>.so) instead of
           # the generic one (run 48994114180's artifact proved it). event.inputs is an
           # empty string when absent, so `||` falls through to the defaults below.
-          MODE: ${{ github.event.inputs.mode || 'one' }}
+          MODE: ${{ github.event.inputs.mode }}
           TITLE_ID: ${{ github.event.inputs.title_id || '01007EF00011E000' }}
           GENERIC: ${{ github.event.inputs.generic_host || 'true' }}
           PACK_ENGINE: ${{ github.event.inputs.pack_engine || 'native' }}
         run: |
           set -euo pipefail
+          # PEANUTS: on a push this workflow builds every title (gradle.properties' nxGames, all
+          # 201 games this fork ships) with the generic host; a workflow_dispatch can still ask
+          # for one game. The old default was 'one', which silently made every push build an APK
+          # with a single game in it (run 49038129846: 22 MB, one host library) -- not the APK
+          # this repo ships.
+          if [ -z "$MODE" ]; then
+            if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then MODE=one; else MODE=all; fi
+          fi
           ARGS=()
           if [ "$MODE" = "one" ]; then
             ARGS+=("-PnxGames=$TITLE_ID")
+          else
+            ARGS+=("-PnxKits=bundled")
           fi
           if [ "$GENERIC" = "false" ] && [ "$MODE" = "all" ]; then
             echo "::error::all titles with a per-title host is ~198 native builds; turn generic_host on"
@@ -234,6 +244,48 @@ jobs:
             printf '%10s  %s\n' "$(stat -c%s "$f")" "$f"
           done < <(find android/app/build -name '*.so' -type f 2>/dev/null | sort)
           echo "native libraries: $found"
+
+      # PEANUTS: what the APK is, reported back. The Build step's log and the artifact are both
+      # unreachable from the agent that drives these builds (see peanuts/scripts/ci-report.sh),
+      # so the facts that make the APK the right one are checked here and posted as a comment:
+      # the shader tools inside assets/pack/tools.zip (uepak.py, the DQ Monsters fix), the games
+      # whose profiles travelled with it, and whether classes.dex is new or just b12's.
+      - name: Check the APK's contents
+        if: success()
+        run: |
+          set -uo pipefail
+          trap 'rc=$?; [ "$rc" -eq 0 ] || peanuts/scripts/ci-report.sh "build-apk: the APK check failed (exit $rc)" "$RUNNER_TEMP/apk.log"' EXIT
+          LOG="$RUNNER_TEMP/apk.log"
+          APK=$(ls android/app/build/outputs/apk/**/*.apk 2>/dev/null | head -1)
+          [ -n "$APK" ] || { echo "no APK was made"; exit 1; }
+          {
+            echo "apk: $APK"
+            echo "size: $(stat -c%s "$APK") bytes"
+            echo "md5: $(md5sum "$APK" | cut -d' ' -f1)"
+            echo '--- tools.zip ---'
+            unzip -p "$APK" assets/pack/tools.zip > /tmp/tools.zip
+            echo "tools.zip: $(stat -c%s /tmp/tools.zip) bytes, $(unzip -l /tmp/tools.zip | tail -1)"
+            echo "uepak.py: $(unzip -l /tmp/tools.zip | awk '$0 ~ /dm\/gfx\/tools\/uepak\.py$/ {print $1" bytes"}' | head -1)"
+            # b12 (which does not fix DQ) carries this too: one raise plus the TocKeyless docstring. What
+            # makes the fix is TocKeyless itself, the 'break_ok' argument and the catch at uepak.py:926.
+            echo "uepak.py lines: $(unzip -p /tmp/tools.zip dm/gfx/tools/uepak.py | wc -l)"
+            echo "uepak.py TocKeyless: $(unzip -p /tmp/tools.zip dm/gfx/tools/uepak.py | grep -c 'class TocKeyless')"
+            echo "uepak.py break_ok: $(unzip -p /tmp/tools.zip dm/gfx/tools/uepak.py | grep -c 'break_ok')"
+            echo "game profiles in tools.zip: $(unzip -l /tmp/tools.zip | grep -c 'dm/games/[0-9A-F]*/game.tsv')"
+            echo '--- the games this APK must carry ---'
+            for t in 010043B013C5C000 010036E00FB20000 0100E65002BB8000 0100183010F12000 01000F1021FB0000; do
+              n=$(unzip -l /tmp/tools.zip | grep -c "dm/games/$t/")
+              echo "$t: $n files in tools.zip"
+            done
+            echo '--- classes.dex ---'
+            echo "classes.dex md5: $(unzip -p "$APK" classes.dex | md5sum | cut -d' ' -f1)"
+            echo '--- python.zip ---'
+            echo "python.zip: $(unzip -l "$APK" | awk '$0 ~ /assets\/pack\/python\.zip$/ {print $1" bytes"}')"
+          } > "$LOG" 2>&1
+          cat "$LOG"
+          grep -q 'uepak.py TocKeyless: 1' "$LOG" || { echo "the APK's tools.zip has no uepak.py with TocKeyless: not this tree's"; exit 1; }
+          [ "$(sed -n 's/^uepak.py break_ok: //p' "$LOG")" -gt 0 ] || { echo "the APK's uepak.py has no break_ok: not the DQ fix"; exit 1; }
+          peanuts/scripts/ci-report.sh "build-apk: the APK is built" "$LOG"
 
       - name: Upload APK
         if: success()
