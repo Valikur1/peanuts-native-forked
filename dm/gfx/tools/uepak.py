@@ -314,6 +314,79 @@ def find_key(img, lo, hi, pak, first=()):
         if len(set(w)) >= 20 and opens(w): return w
     return None
 
+def toc_opens(key, toc):
+    """Whether key opens an IoStore container: True/False when the container holds a shader library chunk (a library begins with a little-endian 1, its version, so only the right key decrypts
+    it to that), None when it holds none and the key cannot be judged from its data.
+
+    A container has no footer to test a candidate key against the way a pak's index has one (find_key), so the key is judged by what it decrypts. TOC metadata is unencrypted, so the library's
+    offset and type are known without a key."""
+    if not key: return False
+    libs = toc.of_type(IO_SHADER_LIBRARY)
+    if not libs: return None
+    i = libs[0]
+    off, ln = toc.ranges[i]
+    if ln < 16: return False
+    try:
+        with open(toc.ucas_paths()[off // toc.part_size if toc.parts > 1 else 0], 'rb') as f:
+            f.seek(off % toc.part_size if toc.parts > 1 else off); d = f.read(16)
+    except OSError: return False
+    return len(d) == 16 and struct.unpack_from('<I', aes_decrypt(key, d))[0] == 1
+
+
+def toc_code_keys(img, lo, hi):
+    """Candidate keys for a container from one main: the keys its code stores from two 16-byte literals (code_keys), then every 32-byte window of its read-only and data segments. The same
+    candidates find_key tries, without its pak-footer test (a container has none): each is checked by toc_opens instead."""
+    for k in code_keys(img, lo): yield k
+    for a in range(lo, hi - 32, 4):
+        w = img[a:a + 32]
+        if len(set(w)) >= 20: yield w
+
+
+def find_toc_key(keys, tocs, log=None):
+    """{container path: key or None} for the encrypted IoStore containers among tocs.
+
+    An encrypted container whose header names the all-zero GUID was written with Unreal's default key, which no game's main holds, so it is left to whoever has that key (None). For the others
+    the key is the one that opens the .pak beside the container (a Square Enix game encrypts both with one key: DRAGON QUEST MONSTERS: The Withered World), else one another container already
+    opened with, else one found in main (Keys). Each candidate is checked against the container's own data (toc_opens), and the one that works is tried first on the next container.
+
+    A container no key opens stays None: Toc.read refuses it with its own message, so one container's shaders are left out and the rest of the game still builds."""
+    out, found = {}, []
+    for t in tocs:
+        if not t.encrypted: continue
+        if t.key_guid == bytes(16):
+            out[t.path] = None
+            if log: log(f'{os.path.basename(t.path)}: written with Unreal\'s default key, which main does not hold; its shaders are left out')
+            continue
+        beside = t.path[:-len('.utoc')] + '.pak'
+        cands = []
+        if os.path.exists(beside):
+            try:
+                k = keys(beside)
+                if k: cands.append(k)
+            except (OSError, ValueError, struct.error):
+                pass   # the pak beside it is one Keys cannot open; main is still tried
+        cands += [k for k in found if k not in cands]
+        key, how = next(((k, 'the pak beside it') for k in cands if toc_opens(k, t)), (None, ''))
+        if key: judged = True
+        else:
+            judged = toc_opens(cands[0], t) if cands else False   # False: a library chunk was read and the key was wrong; None: this container has no library to test with
+            for m in keys.mains:
+                if m not in keys.imgs: keys.imgs[m] = nso_image(m)
+                img, lo, hi = keys.imgs[m]
+                for cand in toc_code_keys(img, lo, hi):
+                    if cand in cands: continue
+                    r = toc_opens(cand, t)
+                    if r is None:   # no shader library in this container: the first key from main is taken as the game's key and kept for the containers that have one
+                        key, how = cand, 'main'; break
+                    if r: key, how = cand, 'main'; judged = True; break
+                if key: break
+        out[t.path] = key
+        if key and key not in found: found.append(key)
+        if log:
+            log(f'{os.path.basename(t.path)}: ' + (f'opened with a key from {how}' if key else 'no key of this game opens it; its shaders are left out'))
+    return out
+
+
 class Keys:
     """The AES keys of a game's paks, from its mains (the ExeFS main of each version, base game first): keys(pak) → None for a pak whose index is not encrypted, else the key find_key finds,
     trying each main in turn; ValueError when none opens it. Each main is loaded once, at the first encrypted pak, and a key found is tried first on the next pak, so a game's
@@ -543,6 +616,11 @@ def lz4_shaders(b, a):
 TOC_MAGIC, IO_SHADER_LIBRARY, IO_SHADER_CODE = b'-==--==--==--==-', 8, 9   # EIoChunkType in Unreal Engine 5 (TOC version 4 and later; 4.27 numbers its chunk types otherwise)
 IO_EXPORT_BUNDLE, IO_EXPORT_BUNDLE_427 = 1, 2   # a cooked package's exports: EIoChunkType in Unreal Engine 5 (TOC version 4 and later), in Unreal Engine 4.27 (TOC version 3)
 
+class TocKeyless(Exception):
+    """An encrypted IoStore container no key opens, met while reading it with break_ok: its shaders are left out and the rest of the game still builds"""
+    def __init__(self, path): super().__init__(f'{path}: the container is encrypted and no key of this game opens it'); self.path = path
+
+
 class Toc:
     """An IoStore container: the .utoc's chunk table and compression blocks, the data in the .ucas beside it (<name>_s<n>.ucas for partitions after the first). A chunk is a range of the
     container's uncompressed stream, which is cut into blocks of one size, each stored or compressed on its own (method index 0 = stored, else the TOC's method names from 1).
@@ -557,6 +635,9 @@ class Toc:
         hsz, n, nblk, bsz, nmeth, mlen, self.block_size, dsz, nparts = struct.unpack_from('<9I', b, 20)
         if bsz != 12: raise ValueError(f'{path}: compression block entries of {bsz} bytes')
         self.encrypted, self.parts = b[80] >> 1 & 1, nparts
+        # PEANUTS: the encryption key GUID the header names (all zero: Unreal's default key, which a game's own key does not open). An encrypted container whose data
+        # was written with the default key is opened by the default key, never by one of the game's - find_toc_key holds a game's key to the GUID it was found for
+        self.key_guid = b[64:80]
         nseeds = struct.unpack_from('<I', b, 84)[0] if self.version >= 4 else 0
         self.part_size = struct.unpack_from('<Q', b, 88)[0] if self.version >= 3 and nparts > 1 else 1 << 64
         nover = struct.unpack_from('<I', b, 96)[0] if self.version >= 5 else 0
@@ -602,10 +683,12 @@ class Toc:
     def ucas(self, part):
         if part not in self.files: self.files[part] = open(self.path[:-5] + ('.ucas' if not part else f'_s{part}.ucas'), 'rb')
         return self.files[part]
-    def read(self, i, decode=None):
+    def read(self, i, decode=None, break_ok=False):   # PEANUTS: break_ok (one encrypted container's shaders are left out, not the game's build)
         """Chunk i's bytes; Oodle blocks need decode(block bytes, raw length) → bytes (the game's own decoder, OodleHost)"""
         # TOC metadata is unencrypted. Check the selected chunk here: a patch can replace an encrypted library or refer to an encrypted group-only container.
-        if self.encrypted and not self.key: raise ValueError(f'{self.path}: the container is encrypted and no key was given')
+        if self.encrypted and not self.key:
+            if break_ok: raise TocKeyless(self.path)
+            raise ValueError(f'{self.path}: the container is encrypted and no key was given')
         off, ln = self.ranges[i]; first = off // self.block_size; out = []
         for k in range(first, (off + ln - 1) // self.block_size + 1 if ln else first):
             at, size, raw, m = self.blocks[k]; f = self.ucas(at // self.part_size); f.seek(at % self.part_size)
@@ -656,7 +739,7 @@ def write_io_archive(dest, toc, i, decode, chunk=None):
     shader indices (u32): each a u32 count and its elements. Each group is one ShaderCode chunk holding its shaders end to end, Oodle-compressed as a whole when its stored size is below its raw
     size (FINAL FANTASY RESONANCE: 5,919 groups of 74,244 shaders); a shader runs to the next shader's offset in its group, or to the group's end. chunk(chunk ID) → (container, index) looks a
     group up in every container under the RomFS: a patch container's library lists the groups it did not change from the base container's"""
-    b = toc.read(i, decode)
+    b = toc.read(i, decode, break_ok=True)
     for hw in IO_LIBRARY_HASH_WIDTHS:
         try: maph, nsh, shh, gids, maps, n, ents, groups, idx = io_library_tables(b, hw, f'{toc.path}: shader library chunk {i}')
         except ValueError:
@@ -670,7 +753,7 @@ def write_io_archive(dest, toc, i, decode, chunk=None):
     for g, (gid, (first, cnt, raw, stored)) in enumerate(zip(gids, groups)):
         owner = chunk(gid) if chunk else (toc, toc.index.get(gid))
         if not owner or owner[1] is None: raise ValueError(f'{toc.path}: shader group {g} ({gid.hex()}) is in no container under the RomFS')
-        if owner[0].encrypted and not owner[0].key: raise ValueError(f'{owner[0].path}: the container is encrypted and no key was given')
+        if owner[0].encrypted and not owner[0].key: raise TocKeyless(owner[0].path)
         mine = sorted(((ents[s] >> 34, s) for s in idx[first:first + cnt]))
         spans = []
         for (at, s), (nxt, _) in zip(mine, mine[1:] + [(raw, None)]):
@@ -692,7 +775,7 @@ def write_io_archive(dest, toc, i, decode, chunk=None):
     code_base = dest.tell()
     pos = code_base
     for g, owner, raw, stored, spans in resolved:
-        d = owner[0].read(owner[1], decode)
+        d = owner[0].read(owner[1], decode, break_ok=True)
         if len(d) != stored: raise ValueError(f'{toc.path}: shader group {g} is {len(d)} bytes, its entry says {stored}')
         if stored < raw: d = decode(d, raw)
         if len(d) < raw: raise ValueError(f'{toc.path}: shader group {g} decoded to {len(d)} bytes, its entry says {raw}')
@@ -714,16 +797,22 @@ def mount_order(path):
     m = re.search(r'(?:_(\d+))?_P\.utoc$', os.path.basename(path), re.IGNORECASE)
     return (1, int(m.group(1) or 0), path) if m else (0, 0, path)
 
-def io_tocs(romfs):
+def io_tocs(romfs, keys=None, log=None):
     """Every IoStore container under the RomFS, in mount order (mount_order): the base game's, then its patch chunks. A shader library's groups may live in any of them. TOC metadata needs no
-    key; Toc.read refuses encrypted data when a selected library or group would have to be read"""
+    key, but an encrypted container's data does: with keys (a uepak.Keys of the game's mains) each encrypted container is opened by find_toc_key, so Toc.read can decrypt its library and groups.
+    Without it an encrypted container is returned keyless and Toc.read refuses it (the older behaviour)"""
     out = []
     for dp, _, fs in os.walk(romfs):
         for f in fs:
             if not f.endswith('.utoc'): continue
             try: out.append(Toc(os.path.join(dp, f)))
             except (OSError, ValueError, struct.error): pass
-    return sorted(out, key=lambda t: mount_order(t.path))
+    out.sort(key=lambda t: mount_order(t.path))
+    if keys is not None:
+        found = find_toc_key(keys, out, log)
+        for t in out:
+            if t.encrypted and found.get(t.path): t.key = found[t.path]
+    return out
 
 def io_shader_tocs(romfs):
     """The IoStore containers under the RomFS that hold Unreal Engine 5 shader libraries"""
@@ -814,7 +903,9 @@ def job(romfs, main_nso, work, decode=None, pak_decode=None):   # PEANUTS: pak_d
     Oodle-compressed, two layers, so they need decode (OodleHost: the game's decoder over a pipe) rather than the job"""
     os.makedirs(os.path.join(work, 'archives'), exist_ok=True)
     keys = Keys([main_nso]); listing, recs = [], []
-    tocs = io_tocs(romfs)
+    # PEANUTS: an encrypted container (DRAGON QUEST MONSTERS: The Withered World's pakchunk0-Switch.utoc) gets the key that opens the pak beside it, or one from
+    # main: before this, io_tocs returned every container keyless and Toc.read refused the first library chunk, so the split ended with code 1
+    tocs = io_tocs(romfs, keys, log=lambda m: print(f'split: {m}', flush=True))
     libs = [t for t in tocs if t.of_type(IO_SHADER_LIBRARY)]
     if libs and not decode: raise ValueError(f'{libs[0].path}: IoStore shader libraries need the game\'s decoder (decode)')
     names = archive_names(romfs)
@@ -829,8 +920,14 @@ def job(romfs, main_nso, work, decode=None, pak_decode=None):   # PEANUTS: pak_d
             seen.add(t.ids[i])
             # PEANUTS begin: stream decoded IoStore archives directly to disk instead of holding the full archive in memory and re-parsing it for the count.
             name = io_library_name(t, i, names) + '.ushaderbytecode'
-            with open(os.path.join(work, 'archives', name), 'wb') as f:
-                n = write_io_archive(f, t, i, decode, chunk.get)
+            try:
+                with open(os.path.join(work, 'archives', name), 'wb') as f:
+                    n = write_io_archive(f, t, i, decode, chunk.get)
+            except TocKeyless as e:   # PEANUTS: one container's library is left out; the game's other libraries and paks still build
+                print(f'[RED] /{os.path.relpath(t.path, romfs)}: {e}; its shaders are left out', flush=True)
+                try: os.unlink(os.path.join(work, 'archives', name))   # a partial archive: never listed, never read
+                except OSError: pass
+                continue
             listing.append(dict(name=name, pak=os.path.relpath(t.path, romfs), path=f'chunk {t.ids[i].hex()}', shaders=n, compressed=0, compression='IoStore, decoded'))
             # PEANUTS end
     for pak in unreal_paks(romfs, inline=False, mains=[main_nso]):
