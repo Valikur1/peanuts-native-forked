@@ -32,7 +32,7 @@ too.
 
 <!-- PEANUTS begin: the Supported games table, written by peanuts/scripts/games_catalog.py from peanuts/games.tsv, peanuts/release-titles.txt and the profiles. Edit peanuts/games.tsv, not this table -->
 
-Peanuts Native 0.2.1 includes 197 games. The Companion column shows whether a game appears in the Eden Duo Companions catalog, and Brought by the community members who brought a game to Peanuts Native. Updates are shown as version numbers or numeric update IDs.
+Peanuts Native 0.2.1 includes 200 games. The Companion column shows whether a game appears in the Eden Duo Companions catalog, and Brought by the community members who brought a game to Peanuts Native. Updates are shown as version numbers or numeric update IDs.
 
 | Game | Title ID | Game update | Companion | Brought by |
 |---|---|---|---|---|
@@ -109,6 +109,7 @@ Peanuts Native 0.2.1 includes 197 games. The Companion column shows whether a ga
 | Inscryption | `010027F017B12000` | 1.41.2 | No | <a href="https://github.com/rossmessing"><img src="https://img.shields.io/badge/rossmessing-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="rossmessing"></a> |
 | INSIDE | `0100D2D009028000` | 1.0.0, 1.0.3 | No | <a href="https://github.com/trustworthytroi"><img src="https://img.shields.io/badge/trustworthytroi-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="trustworthytroi"></a> |
 | Is This Seat Taken? | `0100B1F023E08000` | 1.0.1 | No | <a href="https://github.com/rossmessing"><img src="https://img.shields.io/badge/rossmessing-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="rossmessing"></a> |
+| JUMP FORCE - Deluxe Edition | `0100183010F12000` | v458752 | No | <a href="https://github.com/0ore"><img src="https://img.shields.io/badge/0ore-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="0ore"></a> |
 | K-Pop Rising - Dream to Shine | `0100C9302832C000` | 1.0.6962 | No | <a href="https://github.com/Filip722"><img src="https://img.shields.io/badge/Filip722-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="Filip722"></a> |
 | Katamari Damacy REROLL | `0100D7000C2C6000` | 1.2 | No | <a href="https://github.com/Filip722"><img src="https://img.shields.io/badge/Filip722-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="Filip722"></a> |
 | Kingdom Hearts Final Mix | `010090C022978001` | 1.0.0 | No |  |
@@ -190,6 +191,7 @@ Peanuts Native 0.2.1 includes 197 games. The Companion column shows whether a ga
 | SONIC X SHADOW GENERATIONS | `01005EA01C0FC000` | 1.1.0 | No |  |
 | SPY×ANYA: Operation Memories | `010089B01AB44000` | 1.0.1 | No | <a href="https://github.com/nomnomab"><img src="https://img.shields.io/badge/nomnomab-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="nomnomab"></a> |
 | Star Ocean The Second Story R | `010065301A2E0000` | 1.1.0 | Yes |  |
+| Stardew Valley | `0100E65002BB8000` | 1.6.15.13 | No |  |
 | STEINS;GATE RE:BOOT | `01008BC024FDE000` | 1.0.3, 1.0.4 | No | <a href="https://github.com/skyhong2002"><img src="https://img.shields.io/badge/skyhong2002-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="skyhong2002"></a> |
 | Steven Universe: Save the Light | `010008C00B2F2000` | 1.0.2 | No | <a href="https://github.com/JosiahHumphrey"><img src="https://img.shields.io/badge/JosiahHumphrey-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="JosiahHumphrey"></a> |
 | Steven Universe: Unleash the Light | `0100599012F08000` | 4.0.2 | No | <a href="https://github.com/JosiahHumphrey"><img src="https://img.shields.io/badge/JosiahHumphrey-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="JosiahHumphrey"></a> |
@@ -205,6 +207,7 @@ Peanuts Native 0.2.1 includes 197 games. The Companion column shows whether a ga
 | Tales of Eternia Remastered | `010006E0230AC000` | 2.1.0 | No |  |
 | Tetris Effect: Connected | `0100DE501433A000` | 2.0.2.2 | No | <a href="https://github.com/intermission88"><img src="https://img.shields.io/badge/intermission88-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="intermission88"></a> |
 | The Binding of Isaac: Afterbirth+ | `010021C000B6A000` | 1.7.9b | Yes |  |
+| The Great Ace Attorney Chronicles | `010036E00FB20000` | 1.0.0 | No |  |
 | THE HOUSE OF THE DEAD 2: Remake | `01007A3024D10000` | 1.0.0, 1.0.2 | No | <a href="https://github.com/Sed-El"><img src="https://img.shields.io/badge/Sed--El-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="Sed-El"></a> |
 | THE HOUSE OF THE DEAD: Remake | `010088401495E000` | 1.0.0, 1.1.0 | No | <a href="https://github.com/Sed-El"><img src="https://img.shields.io/badge/Sed--El-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="Sed-El"></a> |
 | The Hundred Line -Last Defense Academy- | `010093C0215B4000` | 1.2.1 | No | <a href="https://github.com/buinghia98"><img src="https://img.shields.io/badge/buinghia98-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="buinghia98"></a> |

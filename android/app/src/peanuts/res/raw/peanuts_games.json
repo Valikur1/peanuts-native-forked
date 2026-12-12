@@ -198,7 +198,10 @@
     "0100E870163CA000",
     "01007B102141A000",
     "010047000E9AA000",
-    "0100E21011446000"
+    "0100E21011446000",
+    "010036E00FB20000",
+    "0100E65002BB8000",
+    "0100183010F12000"
   ],
   "games": [
     {
@@ -1828,6 +1831,28 @@
       "aka": [],
       "profile": "dm/games/0100B1F023E08000/game.tsv",
       "note": "dm/games/0100B1F023E08000/README.md"
+    },
+    {
+      "title_id": "0100183010F12000",
+      "name": "JUMP FORCE - Deluxe Edition",
+      "profile_name": "JUMP FORCE - Deluxe Edition",
+      "builds": [
+        {
+          "version": "v458752",
+          "number": 458752,
+          "display": null
+        }
+      ],
+      "readme_update": "v458752",
+      "package": "v458752",
+      "companion": false,
+      "since": "0.2.1",
+      "contributors": [
+        "0ore"
+      ],
+      "aka": [],
+      "profile": "dm/games/0100183010F12000/game.tsv",
+      "note": "dm/games/0100183010F12000/README.md"
     },
     {
       "title_id": "0100C9302832C000",
@@ -3573,6 +3598,26 @@
       "note": "dm/games/010065301A2E0000/README.md"
     },
     {
+      "title_id": "0100E65002BB8000",
+      "name": "Stardew Valley",
+      "profile_name": "Stardew Valley",
+      "builds": [
+        {
+          "version": "v1310720",
+          "number": 1310720,
+          "display": "1.6.15.13"
+        }
+      ],
+      "readme_update": "1.6.15.13",
+      "package": "v1310720",
+      "companion": false,
+      "since": "0.2.1",
+      "contributors": [],
+      "aka": [],
+      "profile": "dm/games/0100E65002BB8000/game.tsv",
+      "note": "dm/games/0100E65002BB8000/README.md"
+    },
+    {
       "title_id": "01008BC024FDE000",
       "name": "STEINS;GATE RE:BOOT",
       "profile_name": "STEINS;GATE RE:BOOT",
@@ -3908,6 +3953,26 @@
       "aka": [],
       "profile": "dm/games/010021C000B6A000/game.tsv",
       "note": "dm/games/010021C000B6A000/README.md"
+    },
+    {
+      "title_id": "010036E00FB20000",
+      "name": "The Great Ace Attorney Chronicles",
+      "profile_name": "The Great Ace Attorney Chronicles",
+      "builds": [
+        {
+          "version": "v0",
+          "number": 0,
+          "display": "1.0.0"
+        }
+      ],
+      "readme_update": "1.0.0",
+      "package": "v0",
+      "companion": false,
+      "since": "0.2.1",
+      "contributors": [],
+      "aka": [],
+      "profile": "dm/games/010036E00FB20000/game.tsv",
+      "note": "dm/games/010036E00FB20000/README.md"
     },
     {
       "title_id": "01007A3024D10000",
