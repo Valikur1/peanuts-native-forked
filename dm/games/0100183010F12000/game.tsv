@@ -41,6 +41,10 @@ sys_resource	0x2800000
 # which the launcher passes (DM_FPS_LIMIT) only with fps_limit: 30 by default, 60 chosen. No 120: one step of 1/120 s a frame (tried 2026-11-27, the data page held 120 / fps and
 # 1 / fps as planned) still ran fights twice as fast: their move frames advance once a step whatever its length, so 60 steps a second is the most
 fps_limit	30
+# Reviewed rates are the plan's divisors, 60 / fps being the step count: 20, 30 and 60 give a whole step, and a rate in between would
+# give a fraction of one. Fights advance their move frames once a step whatever its length (the 120 note above), so 40, 45, 90 and 120
+# are out. The default stays the shipped 30 above; 60 is the choice the plan was written for.
+fps_modes	20,30,60
 fpslocker	1667568420912c733119f8ed92a52794	target_f32	0x6a41cf0	2	0
 fpslocker	1667568420912c733119f8ed92a52794	vsync_u32	%0x0	1	0
 fpslocker_plan	1667568420912c733119f8ed92a52794	m0xb4f24	c8464f39	p9:0x0
