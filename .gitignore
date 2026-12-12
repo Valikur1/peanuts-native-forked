@@ -16,3 +16,8 @@ HANDOFF*.md
 ONDEVICE*.md
 STUTTER-TEST*.md
 *.internal.md
+
+# Large binaries live in Google Drive, never in the repo
+*.apk
+google_drive/
+keys/
