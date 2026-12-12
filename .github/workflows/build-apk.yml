@@ -202,7 +202,11 @@ jobs:
           GENERIC: ${{ github.event.inputs.generic_host || 'true' }}
           PACK_ENGINE: ${{ github.event.inputs.pack_engine || 'native' }}
         run: |
-          set -euo pipefail
+          set -uo pipefail
+          # The trap goes on before anything can fail: with `set -e` first, a failing gradle
+          # exits the shell without ever reaching it (run 49039754327's Build failed with no
+          # comment at all, for exactly that reason).
+          trap 'rc=$?; [ "$rc" -eq 0 ] || peanuts/scripts/ci-report.sh "build-apk: gradle failed (exit $rc)" "$RUNNER_TEMP/build.log"' EXIT
           # PEANUTS: on a push this workflow builds every title (gradle.properties' nxGames, all
           # 201 games this fork ships) with the generic host; a workflow_dispatch can still ask
           # for one game. The old default was 'one', which silently made every push build an APK
@@ -231,10 +235,6 @@ jobs:
             ARGS+=("-PnxPackStage=$RUNNER_TEMP/nxpack/stage")
           fi
           echo "gradlew ${ARGS[*]} assembleDebug"
-          # The Build log is unreachable from the agent that drives these builds (see
-          # peanuts/scripts/ci-report.sh), so a failure posts the last 120 lines as a comment.
-          trap 'rc=$?; [ "$rc" -eq 0 ] || peanuts/scripts/ci-report.sh "build-apk: gradle failed (exit $rc): ${ARGS[*]}" "$RUNNER_TEMP/build.log"' EXIT
-          set +e
           ./gradlew "${ARGS[@]}" assembleDebug --stacktrace --no-daemon 2>&1 | tee "$RUNNER_TEMP/build.log"
           exit "${PIPESTATUS[0]}"
 
