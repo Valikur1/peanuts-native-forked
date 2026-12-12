@@ -121,12 +121,12 @@ jobs:
           path: ${{ runner.temp }}/stage
           key: nxpack-stage-${{ env.NDK_VERSION }}-${{ hashFiles('android/ondevice/build.sh', 'dm/gfx/tools/dmsh_xlate_android/**', 'dm/gfx/tools/vk_android_spv_native/**', 'dm/tools/rwspin_native/**', 'dm/third_party/ooz/**', 'dm/peanuts/pack_worker/**', 'peanuts/scripts/ondevice-stage.sh') }}
 
-      - name: Install zsh and the stage's toolchain
+      - name: Install zsh, shasum and the stage's toolchain
         if: steps.stagecache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y -qq zsh ninja-build > /dev/null
+          sudo apt-get install -y -qq zsh ninja-build libdigest-sha-perl > /dev/null
           # the translator is NativeAOT: dmsh_xlate_android/build.sh needs the .NET 10 SDK
           curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
           bash /tmp/dotnet-install.sh --channel 10.0 --install-dir "$HOME/.dotnet"
@@ -137,9 +137,22 @@ jobs:
         if: steps.stagecache.outputs.cache-hit != 'true'
         env:
           MSBuildEnableWorkloadResolver: 'false'
+          # PEANUTS: build.sh verifies each download with `shasum -a 256` (android/ondevice/build.sh
+          # fetch()). Ubuntu's perl ships shasum; if a runner ever lacks it the stage dies at
+          # the first fetch with "[RED] ... SHA-256 mismatch". Fail with a message that says so.
         run: |
           set -euo pipefail
-          peanuts/scripts/ondevice-stage.sh "$RUNNER_TEMP/stage" all
+          command -v shasum >/dev/null || sudo apt-get install -y -qq libdigest-sha-perl > /dev/null
+          # The step's log is not readable from the build agent that runs this workflow (the
+          # Actions log blobs are on hosts it cannot reach), so on failure put the last 40 lines
+          # where the run's annotations carry them: ::error:: lines show up in the check run.
+          if ! peanuts/scripts/ondevice-stage.sh "$RUNNER_TEMP/stage" all 2>&1 | tee "$RUNNER_TEMP/stage.log"; then
+            echo "::error::the on-device packer stage did not build; the last 40 lines follow"
+            tail -40 "$RUNNER_TEMP/stage.log" | while IFS= read -r l; do
+              echo "::error::$l"
+            done
+            exit 1
+          fi
           ls -la "$RUNNER_TEMP/stage/lib" | head -20
 
       - name: Check the stage carries this tree's sources
