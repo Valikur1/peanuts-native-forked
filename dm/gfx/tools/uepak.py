@@ -334,8 +334,8 @@ def toc_opens(key, toc):
 
 
 def toc_code_keys(img, lo, hi):
-    """Candidate keys for a container from one main: the keys its code stores from two 16-byte literals (code_keys), then every 32-byte window of its read-only and data segments. The same
-    candidates find_key tries, without its pak-footer test (a container has none): each is checked by toc_opens instead."""
+    """Candidate keys for a container from one main, in the order find_key tries them: the keys its code stores from two 16-byte literals (code_keys, a few dozen bytes of work), then every
+    32-byte window of its read-only and data segments (a scan of all of main). Only a guide: a container has no pak footer to test a candidate against, so each is checked by toc_opens."""
     for k in code_keys(img, lo): yield k
     for a in range(lo, hi - 32, 4):
         w = img[a:a + 32]
