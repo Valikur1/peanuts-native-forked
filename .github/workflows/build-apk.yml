@@ -231,7 +231,12 @@ jobs:
             ARGS+=("-PnxPackStage=$RUNNER_TEMP/nxpack/stage")
           fi
           echo "gradlew ${ARGS[*]} assembleDebug"
-          ./gradlew "${ARGS[@]}" assembleDebug --stacktrace --no-daemon
+          # The Build log is unreachable from the agent that drives these builds (see
+          # peanuts/scripts/ci-report.sh), so a failure posts the last 120 lines as a comment.
+          trap 'rc=$?; [ "$rc" -eq 0 ] || peanuts/scripts/ci-report.sh "build-apk: gradle failed (exit $rc): ${ARGS[*]}" "$RUNNER_TEMP/build.log"' EXIT
+          set +e
+          ./gradlew "${ARGS[@]}" assembleDebug --stacktrace --no-daemon 2>&1 | tee "$RUNNER_TEMP/build.log"
+          exit "${PIPESTATUS[0]}"
 
       # The proof this workflow exists for: did the NDK produce .so files at all?
       - name: Report the native libraries
