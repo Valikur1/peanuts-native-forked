@@ -166,16 +166,16 @@ jobs:
           CHECK="$RUNNER_TEMP/check.log"
           : > "$CHECK"
           trap 'rc=$?; [ "$rc" -eq 0 ] || peanuts/scripts/ci-report.sh "build-apk: stage check failed (exit $rc)" "$RUNNER_TEMP/stage.log" "$CHECK"' EXIT
-          need='libpython3.14.so libnxpack.so libzbicdec.so libcra.so libdmsh_xlate.so libSPIRV-Tools-shared.so libdmsh_spvn.so libdmsh_rwspin.so libunoodle.so python/lib/python3.14/os.py python/lib/python3.14/site-packages/lz4/frame/__init__.py python/lib/python3.14/lib-dynload/_nxyaz0.cpython-314-aarch64-linux-android.so'
+          # build.gradle's own 'need' list, verbatim: nine libraries, then the Python home's
+          # os.py, lz4.frame (HAL's .cmp containers) and shader_split.py's _nxyaz0.
+          libs='libpython3.14.so libnxpack.so libzbicdec.so libcra.so libdmsh_xlate.so libSPIRV-Tools-shared.so libdmsh_spvn.so libdmsh_rwspin.so libunoodle.so'
+          files='python/lib/python3.14/os.py python/lib/python3.14/site-packages/lz4/frame/__init__.py python/lib/python3.14/site-packages/lz4/frame/_frame.cpython-314-aarch64-linux-android.so python/lib/python3.14/lib-dynload/_nxyaz0.cpython-314-aarch64-linux-android.so'
           miss=0
-          for f in $need; do
-            if [ -e "$S/$f" ]; then
-              echo "ok      $f" >> "$CHECK"
-            else
-              echo "MISSING $f" >> "$CHECK"
-              miss=$((miss + 1))
-            fi
-          done
+          check() {   # check <path, relative to the stage>
+            if [ -e "$S/$1" ]; then echo "ok      $1" >> "$CHECK"; else echo "MISSING $1" >> "$CHECK"; miss=$((miss + 1)); fi
+          }
+          for f in $libs; do check "lib/$f"; done
+          for f in $files; do check "$f"; done
           { echo "stage: $S"; ls -la "$S/lib"; echo "--- python home ---"; du -sh "$S/python" "$S/python/lib/python3.14"; ls "$S/python/bin"; } > "$RUNNER_TEMP/stage.log" 2>&1 || true
           cat "$CHECK" "$RUNNER_TEMP/stage.log"
           [ "$miss" -eq 0 ] || { echo "the stage is missing $miss files"; exit 1; }
