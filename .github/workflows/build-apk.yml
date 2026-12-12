@@ -108,6 +108,45 @@ jobs:
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
           ls "$ANDROID_HOME/ndk/${NDK_VERSION}" | head
 
+      # PEANUTS: the on-device packer's native stage, built here instead of on a Mac.
+      # build.gradle -PnxPackEngine=native needs <stage>/lib/{libpython3.14,libnxpack,
+      # libzbicdec,libcra,libdmsh_xlate,libSPIRV-Tools-shared,libdmsh_spvn,libdmsh_rwspin,
+      # libunoodle}.so plus the Python home. android/ondevice/build.sh is zsh + curl +
+      # NDK clang and peanuts/scripts/ondevice-stage.sh wraps it for Linux, so a Linux
+      # runner can make the identical stage; it is cached because it is 15-30 min.
+      - name: Cache the on-device packer stage
+        id: stagecache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/stage
+          key: nxpack-stage-${{ env.NDK_VERSION }}-${{ hashFiles('android/ondevice/build.sh', 'dm/gfx/tools/dmsh_xlate_android/**', 'dm/gfx/tools/vk_android_spv_native/**', 'dm/tools/rwspin_native/**', 'dm/third_party/ooz/**', 'dm/peanuts/pack_worker/**', 'peanuts/scripts/ondevice-stage.sh') }}
+
+      - name: Install zsh and the stage's toolchain
+        if: steps.stagecache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq zsh ninja-build > /dev/null
+          # the translator is NativeAOT: dmsh_xlate_android/build.sh needs the .NET 10 SDK
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
+          bash /tmp/dotnet-install.sh --channel 10.0 --install-dir "$HOME/.dotnet"
+          echo "$HOME/.dotnet" >> "$GITHUB_PATH"
+          echo "DOTNET_ROOT=$HOME/.dotnet" >> "$GITHUB_ENV"
+
+      - name: Build the on-device packer stage
+        if: steps.stagecache.outputs.cache-hit != 'true'
+        env:
+          MSBuildEnableWorkloadResolver: 'false'
+        run: |
+          set -euo pipefail
+          peanuts/scripts/ondevice-stage.sh "$RUNNER_TEMP/stage" all
+          ls -la "$RUNNER_TEMP/stage/lib" | head -20
+
+      - name: Check the stage carries this tree's sources
+        run: |
+          set -euo pipefail
+          python3 dm/gfx/tools/xlate_tree.py --check-lib "$RUNNER_TEMP/stage/lib/libdmsh_xlate.so"
+
       - name: Show the disk before the build
         run: df -h "$RUNNER_TEMP" .
 
@@ -123,7 +162,7 @@ jobs:
           MODE: ${{ github.event.inputs.mode || 'one' }}
           TITLE_ID: ${{ github.event.inputs.title_id || '01007EF00011E000' }}
           GENERIC: ${{ github.event.inputs.generic_host || 'true' }}
-          PACK_ENGINE: ${{ github.event.inputs.pack_engine || 'fake' }}
+          PACK_ENGINE: ${{ github.event.inputs.pack_engine || 'native' }}
         run: |
           set -euo pipefail
           ARGS=()
@@ -140,6 +179,9 @@ jobs:
           # the author's Mac). 'fake' builds a simulated packer and needs no stage, so it
           # is what proves the CMake/native half compiles at all.
           ARGS+=("-PnxPackEngine=$PACK_ENGINE")
+          if [ "$PACK_ENGINE" = "native" ]; then
+            ARGS+=("-PnxPackStage=$RUNNER_TEMP/stage")
+          fi
           echo "gradlew ${ARGS[*]} assembleDebug"
           ./gradlew "${ARGS[@]}" assembleDebug --stacktrace --no-daemon
 

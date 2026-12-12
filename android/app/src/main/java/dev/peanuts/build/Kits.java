@@ -458,9 +458,39 @@ public final class Kits {
     public static InputStream tables(Context c, String titleId) throws IOException {
         if (!remote()) return c.getAssets().open("pack/tools.zip");
         File f = kit(c, titleId);
-        if (f == null) throw new FileNotFoundException("no build kit for " + titleId + " on this phone");
-        return new FileInputStream(f);
+        if (f != null) return new FileInputStream(f);
+        // PEANUTS: this APK's own tools.zip carries the profile and shader map of the games it added (NEO: The World Ends with You, DRAGON QUEST MONSTERS, Puyo Puyo
+        // Tetris 2, Suikoden I&II, Doraemon), and only a remote build's kit manifest names a game the releases publish a kit for. A rebuild of such a game asked here
+        // and got the FileNotFoundException below, so the build died in two seconds with "no build kit" after a first build that had just worked: Prepare's
+        // needsShaderRepair only runs once a pack has a library, which is why only the second build ever reached this. The APK's tables are the same ones the pack
+        // was made from, so they answer instead of failing (BuildService's stepKit already said there is no kit; there is nothing to download).
+        if (inBundledTables(c, titleId)) return c.getAssets().open("pack/tools.zip");
+        throw new FileNotFoundException("no build kit for " + titleId + " on this phone");
     }
+
+    /**
+     * Whether this APK's bundled tools.zip holds the game's profile (dm/games/&lt;title ID&gt;/game.tsv). The archive is read for its entry names only, once per game, so a build kit
+     * game (whose profile the APK also carries in the remote shape) still goes to its kit: the caller asks this only after kit() found none. It answers false for a game
+     * the APK does not know, so the message above is kept for it.
+     */
+    private static boolean inBundledTables(Context c, String titleId) {
+        if (BUNDLED_TABLES.containsKey(titleId)) return BUNDLED_TABLES.get(titleId);
+        boolean has;
+        try (java.util.zip.ZipInputStream z = new java.util.zip.ZipInputStream(c.getAssets().open("pack/tools.zip"))) {
+            String want = "dm/games/" + titleId + "/game.tsv";
+            has = false;
+            for (java.util.zip.ZipEntry e = z.getNextEntry(); e != null; e = z.getNextEntry()) {
+                if (want.equals(e.getName())) { has = true; break; }
+            }
+        } catch (IOException | RuntimeException e) {
+            has = false;   // no bundled tables, or not a zip this reads: the kit is the only source, as before
+        }
+        BUNDLED_TABLES.put(titleId, has);
+        return has;
+    }
+
+    /** inBundledTables' answers for this process: the archive is 5 MB and nothing rewrites it while the app runs */
+    private static final java.util.Map<String, Boolean> BUNDLED_TABLES = new java.util.concurrent.ConcurrentHashMap<>();
 
     /**
      * Makes sure the game's kit is in the cache before a build (BuildService's first step): a newer manifest from the releases first (a fix; a short try, the
