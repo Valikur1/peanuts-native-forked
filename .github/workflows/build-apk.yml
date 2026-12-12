@@ -144,16 +144,29 @@ jobs:
           set -euo pipefail
           command -v shasum >/dev/null || sudo apt-get install -y -qq libdigest-sha-perl > /dev/null
           # The step's log is not readable from the build agent that runs this workflow (the
-          # Actions log blobs are on hosts it cannot reach), so on failure put the last 40 lines
-          # where the run's annotations carry them: ::error:: lines show up in the check run.
+          # Actions log blobs are on hosts it cannot reach) and ::error:: annotations from a
+          # shell also do not survive (they are dropped silently), so the branch and the tail
+          # of the output go into a small text artifact, which *is* downloadable.
           if ! peanuts/scripts/ondevice-stage.sh "$RUNNER_TEMP/stage" all 2>&1 | tee "$RUNNER_TEMP/stage.log"; then
-            echo "::error::the on-device packer stage did not build; the last 40 lines follow"
-            tail -40 "$RUNNER_TEMP/stage.log" | while IFS= read -r l; do
-              echo "::error::$l"
-            done
+            {
+              echo "branch: ${GITHUB_REF}"
+              echo "exit: the stage did not build"
+              echo '--- last 80 lines ---'
+              tail -80 "$RUNNER_TEMP/stage.log"
+            } > "$RUNNER_TEMP/stage-failure.txt"
+            { echo '```'; cat "$RUNNER_TEMP/stage-failure.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
           ls -la "$RUNNER_TEMP/stage/lib" | head -20
+
+      - name: Upload the stage failure
+        if: always() && steps.stagecache.outputs.cache-hit != 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: stage-failure
+          path: ${{ runner.temp }}/stage-failure.txt
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Check the stage carries this tree's sources
         run: |
