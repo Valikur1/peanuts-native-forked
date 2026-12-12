@@ -144,44 +144,39 @@ jobs:
         env:
           MSBuildEnableWorkloadResolver: 'false'
         run: |
-          set -euo pipefail
+          set -uo pipefail
           command -v shasum >/dev/null || sudo apt-get install -y -qq libdigest-sha-perl > /dev/null
-          LOG="$RUNNER_TEMP/stage.log"
-          # The agent that drives this workflow cannot read step logs (they are served from
-          # hosts it cannot reach) and cannot download artifacts, so a failure is posted back
-          # as a *commit comment*, which its API can read. Inert unless the build fails.
-          report() {
-            local rc=$1
-            {
-              echo "build-apk: the on-device packer stage failed (exit $rc), commit ${GITHUB_SHA:0:8}"
-              echo
-              echo '```'
-              echo "--- shells ---"
-              zsh --version 2>&1 | head -1
-              bash --version 2>&1 | head -1
-              echo "--- dotnet ---"
-              dotnet --list-sdks 2>&1 | head -5
-              echo "--- stage output, last 80 lines ---"
-              tail -80 "$LOG" 2>/dev/null || echo "(no stage output)"
-              echo '```'
-            } > "$RUNNER_TEMP/comment.md" 2>/dev/null || true
-            command -v gh >/dev/null && gh api -X POST "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/comments" \
-              -F "body=@$RUNNER_TEMP/comment.md" > /dev/null 2>&1 \
-              || true
-          }
-          # Any exit from here on posts the log tail. (An earlier version read ${pipestatus[1]},
-          # a zsh array: under this step's bash it aborted before it could report anything.)
-          trap 'rc=$?; if [ "$rc" -ne 0 ]; then report "$rc"; fi' EXIT
-          set +e
-          peanuts/scripts/ondevice-stage.sh "$RUNNER_TEMP/stage" all 2>&1 | tee "$LOG"
+          # Any failure (the stage, or the stage's own silent no-op) posts the log tail to the
+          # commit; see peanuts/scripts/ci-report.sh for why that is the channel.
+          trap 'rc=$?; [ "$rc" -eq 0 ] || peanuts/scripts/ci-report.sh "build-apk: stage step failed (exit $rc)" "$RUNNER_TEMP/stage.log"' EXIT
+          peanuts/scripts/ondevice-stage.sh "$RUNNER_TEMP/stage" all 2>&1 | tee "$RUNNER_TEMP/stage.log"
           st=${PIPESTATUS[0]}
-          ls -la "$RUNNER_TEMP/stage/lib" 2>&1 | tee -a "$LOG" | head -20
-          exit "$st"
+          echo "--- stage exit: $st ---"
+          ls -la "$RUNNER_TEMP/stage/lib" 2>&1 || true
+          [ "$st" -eq 0 ]
 
-      - name: Check the stage carries this tree's sources
+      - name: Check the stage
         run: |
-          set -euo pipefail
-          python3 dm/gfx/tools/xlate_tree.py --check-lib "$RUNNER_TEMP/stage/lib/libdmsh_xlate.so"
+          set -uo pipefail
+          # Two checks, both fatal: the stage has every library build.gradle needs, and
+          # libdmsh_xlate.so was built from this tree. The listing goes into the log so a
+          # failure here is diagnosable from the comment the trap posts.
+          trap 'rc=$?; [ "$rc" -eq 0 ] || peanuts/scripts/ci-report.sh "build-apk: stage check failed (exit $rc)" "$RUNNER_TEMP/stage.log" "$RUNNER_TEMP/check.log"' EXIT
+          : > "$RUNNER_TEMP/check.log"
+          need='liblibpython3.14.so libnxpack.so libzbicdec.so libcra.so libdmsh_xlate.so libSPIRV-Tools-shared.so libdmsh_spvn.so libdmsh_rwspin.so libunoodle.so'
+          {
+            ls -la "$RUNNER_TEMP/stage/lib" || true
+            echo "--- python home ---"
+            du -sh "$RUNNER_TEMP/stage/python" "$RUNNER_TEMP/stage/python/lib/python3.14" 2>&1 || true
+            ls "$RUNNER_TEMP/stage/python/bin" 2>&1 || true
+          } | tee "$RUNNER_TEMP/stage.log"
+          miss=0
+          for so in $need; do
+            if [ -e "$RUNNER_TEMP/stage/lib/$so" ]; then echo "ok  $so"; else echo "MISSING $so"; miss=$((miss + 1)); fi
+          done | tee -a "$RUNNER_TEMP/check.log"
+          [ "$miss" -eq 0 ] || { echo "the stage is missing $miss libraries"; exit 1; }
+          python3 dm/gfx/tools/xlate_tree.py --check-lib "$RUNNER_TEMP/stage/lib/libdmsh_xlate.so" 2>&1 | tee -a "$RUNNER_TEMP/check.log"
+          [ "${PIPESTATUS[0]}" -eq 0 ]
 
       - name: Show the disk before the build
         run: df -h "$RUNNER_TEMP" .
