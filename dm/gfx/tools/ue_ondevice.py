@@ -98,7 +98,12 @@ def decode(romfs, main_nso, out):
             return lazy['h'](c, k)
         try: listing, n = uepak.job(romfs, main_nso, work, decode=dec, pak_decode=pak_decode)
         finally: dec = dec or lazy.get('h')
-        if not listing: raise ValueError(f'the RomFS has Unreal paks, but none under {romfs} holds a shader code archive')
+        if not listing:
+            # PEANUTS: name the containers that could not be read, so an unreadable one reads as that and not as a RomFS without archives
+            shut = uepak.io_shader_tocs(romfs)
+            if shut: raise ValueError('no key this game holds opens ' + ', '.join(f'/{os.path.relpath(t, romfs)}' for t in shut)
+                                      + f': its shader libraries stay encrypted, so the game\'s shaders cannot be found (uepak.find_toc_key searched the pak beside each container and main)')
+            raise ValueError(f'the RomFS has Unreal paks, but none under {romfs} holds a shader code archive')
         print('ue: ' + '; '.join(f'{x["name"]} {x["shaders"]:,} shaders' + (f' ({x["compression"]})' if x.get('compression') else '') for x in listing)
               + (f'; decoding {n:,} with ' + (lib if ooz else f'the game\'s Oodle in {lib}') if n else ''), flush=True)
         if n:

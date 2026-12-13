@@ -1,7 +1,8 @@
 """An encrypted IoStore container gets a key from main, or from the pak beside it (uepak.find_toc_key, Toc.read).
 
-DRAGON QUEST MONSTERS: The Withered World is one encrypted .utoc beside one .pak with an encrypted index, both opened with a key main holds. Before this, uepak.io_tocs returned every
-container keyless, so the first shader library chunk raised "the container is encrypted and no key was given" and the whole split ended with code 1.
+DRAGON QUEST MONSTERS: The Withered World is one encrypted .utoc beside one .pak with an encrypted index, both opened with a key main holds -- and the container names no key GUID, so the
+game's key is the one to try (test_zero_guid_container_is_opened_by_the_game_key). Before uepak.io_tocs passed any keys to containers, the first shader library chunk raised "the container is
+encrypted and no key was given" and the whole split ended with code 1.
 
 The real aes_decrypt goes through _nxaes on the phone and CommonCrypto on the Mac; neither exists in a test sandbox, so it is replaced here with AES-256 ECB from `cryptography`, which is the
 same cipher. Everything else is the module's own code.
@@ -94,17 +95,48 @@ class TocKey(unittest.TestCase):
         with self.assertRaises(ValueError):          # without break_ok it stays the old hard error
             toc.read(0)
 
-    def test_unreal_default_key_guid_is_never_given_a_game_key(self):
-        """A container whose header names the all-zero GUID was written with Unreal's default key; a game's main does not hold it."""
-        encrypted_container(self.romfs, 'Default.utoc', [(LIB, library([]))], None, guid=bytes(16))
+    def test_zero_guid_container_is_opened_by_the_game_key(self):
+        """DRAGON QUEST MONSTERS: the container names no key GUID, and the game ships one key: the pak beside it opens it, as with any other encrypted container.
 
-        class Keys:                                  # main that holds KEY, and would happily hand it out
+        A default-key container is one given no key of its own, so it falls back to the key of every container that has none -- not to one no game holds (see find_toc_key)."""
+        d = self.romfs / 'Blossom/Content/Paks'
+        encrypted_container(d, 'pakchunk0-Switch.utoc', [(LIB, library([]))], KEY, guid=bytes(16))
+        (d / 'pakchunk0-Switch.pak').write_bytes(b'not really a pak')
+
+        class Keys:
             mains, imgs = ['main'], {}
             def __call__(self, pak): return KEY
 
-        with patch.object(uepak, 'nso_image', side_effect=AssertionError('must not search main for a default-key container')):
-            found = uepak.find_toc_key(Keys(), uepak.io_tocs(self.romfs))
-        self.assertEqual(found, {str(self.romfs / 'Default.utoc'): None})
+        found = uepak.find_toc_key(Keys(), uepak.io_tocs(self.romfs))
+        self.assertEqual(found, {str(d / 'pakchunk0-Switch.utoc'): KEY})
+
+    def test_a_container_with_no_library_is_not_given_a_guessed_key(self):
+        """toc_opens cannot judge a key without a library chunk to decrypt, so main's first window is not taken on trust for such a container."""
+        encrypted_container(self.romfs, 'Assets.utoc', [(GROUP, b'LSLG' + bytes(60))], KEY, guid=bytes(16))
+
+        class Keys:
+            mains, imgs = ['main'], {}
+            def __call__(self, pak): raise AssertionError('no pak beside this container')
+
+        with patch.object(uepak, 'nso_image', return_value=(b'\0' * 64, 0, 64)):
+            with patch.object(uepak, 'toc_code_keys', side_effect=lambda *a: iter([KEY])):
+                found = uepak.find_toc_key(Keys(), uepak.io_tocs(self.romfs))
+        self.assertEqual(found, {str(self.romfs / 'Assets.utoc'): None})
+
+    def test_a_default_key_container_still_found_by_data_alone_is_accepted(self):
+        """The data decides either way: a container whose header names the default key is opened when the key main holds is the one that decrypts it (a build shipping that key)."""
+        d = self.romfs / 'Blossom/Content/Paks'
+        encrypted_container(d, 'pakchunk0-Switch.utoc', [(LIB, library([]))], KEY, guid=bytes(16))
+        (d / 'pakchunk0-Switch.pak').write_bytes(b'not really a pak')   # its key is not the container's
+
+        class Keys:
+            mains, imgs = ['main'], {}
+            def __call__(self, pak): return OTHER_KEY
+
+        with patch.object(uepak, 'nso_image', return_value=(b'\0' * 64, 0, 64)):
+            with patch.object(uepak, 'toc_code_keys', side_effect=lambda *a: iter([KEY])):
+                found = uepak.find_toc_key(Keys(), uepak.io_tocs(self.romfs))
+        self.assertEqual(found, {str(d / 'pakchunk0-Switch.utoc'): KEY}, 'the key that decrypts the library is taken, whatever the GUID')
 
     def test_find_toc_key_tries_the_pak_beside_it_first(self):
         """DRAGON QUEST MONSTERS: the .pak's index key is the container's key, so Keys is asked about the pak and the container is checked against it."""
@@ -142,6 +174,32 @@ class TocKey(unittest.TestCase):
                 self.assertEqual(cc.call_count, 1, 'main is searched once; the second container reuses the key')
         self.assertEqual(found, {str(d / 'a-Switch.utoc'): KEY, str(d / 'b-Switch.utoc'): KEY})
 
+
+class DecodeMessage(unittest.TestCase):
+    """ue_ondevice.decode's message when every shader container stays shut: it names the container, not a RomFS that "holds no shader code archive"."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
+        self.romfs = Path(tmp.name) / 'RomFS'; self.romfs.mkdir()
+
+    def test_a_shut_container_is_named(self):
+        """uepak.job reads no archive because the only container stayed encrypted: the message names it instead of claiming the RomFS has none."""
+        import ue_ondevice
+        encrypted_container(self.romfs, 'Deep/Paks/chunk0-Switch.utoc', [(LIB, library([]))], OTHER_KEY)
+        env = {'DM_UE_HOST': 'host', 'DM_UE_HOST_LIB': 'lib', 'DM_UE_MODULES': 'mods'}
+        with patch.object(uepak, 'job', return_value=([], 0)), patch.dict('os.environ', env), \
+             patch.object(ue_ondevice, 'DeviceOodle', return_value=type('H', (), {'close': lambda self: None, '__call__': lambda self, c, k: b''})()):
+            with self.assertRaises(ValueError) as cm:
+                ue_ondevice.decode(str(self.romfs), 'main', str(self.romfs / 'out'))
+        self.assertIn('Deep/Paks/chunk0-Switch.utoc', str(cm.exception))
+        self.assertIn('no key this game holds opens', str(cm.exception))
+
+    def test_a_romfs_with_no_container_keeps_the_plain_message(self):
+        import ue_ondevice
+        with patch.object(uepak, 'job', return_value=([], 0)):
+            with self.assertRaises(ValueError) as cm:
+                ue_ondevice.decode(str(self.romfs), 'main', str(self.romfs / 'out'))
+        self.assertIn('holds a shader code archive', str(cm.exception))
 
 if __name__ == '__main__':
     unittest.main()

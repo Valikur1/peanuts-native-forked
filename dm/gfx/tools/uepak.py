@@ -345,18 +345,15 @@ def toc_code_keys(img, lo, hi):
 def find_toc_key(keys, tocs, log=None):
     """{container path: key or None} for the encrypted IoStore containers among tocs.
 
-    An encrypted container whose header names the all-zero GUID was written with Unreal's default key, which no game's main holds, so it is left to whoever has that key (None). For the others
-    the key is the one that opens the .pak beside the container (a Square Enix game encrypts both with one key: DRAGON QUEST MONSTERS: The Withered World), else one another container already
-    opened with, else one found in main (Keys). Each candidate is checked against the container's own data (toc_opens), and the one that works is tried first on the next container.
+    The key GUID an encrypted container's header names does not say who can open it: Epic's docs say the default key is used for every container not given a key of its own, and a game
+    that ships one key sets no GUID, so an all-zero GUID container is opened by the game's key as any other (DRAGON QUEST MONSTERS: The Withered World, FINAL FANTASY RESONANCE). Every
+    encrypted container therefore gets the key that opens the .pak beside it (a Square Enix game encrypts both with one key), else one another container already opened with, else one found
+    in main (Keys). Each candidate is checked against the container's own data (toc_opens); one with no shader library to judge by is not guessed at.
 
     A container no key opens stays None: Toc.read refuses it with its own message, so one container's shaders are left out and the rest of the game still builds."""
     out, found = {}, []
     for t in tocs:
         if not t.encrypted: continue
-        if t.key_guid == bytes(16):
-            out[t.path] = None
-            if log: log(f'{os.path.basename(t.path)}: written with Unreal\'s default key, which main does not hold; its shaders are left out')
-            continue
         beside = t.path[:-len('.utoc')] + '.pak'
         cands = []
         if os.path.exists(beside):
@@ -367,18 +364,13 @@ def find_toc_key(keys, tocs, log=None):
                 pass   # the pak beside it is one Keys cannot open; main is still tried
         cands += [k for k in found if k not in cands]
         key, how = next(((k, 'the pak beside it') for k in cands if toc_opens(k, t)), (None, ''))
-        if key: judged = True
-        else:
-            judged = toc_opens(cands[0], t) if cands else False   # False: a library chunk was read and the key was wrong; None: this container has no library to test with
+        if not key:
             for m in keys.mains:
                 if m not in keys.imgs: keys.imgs[m] = nso_image(m)
                 img, lo, hi = keys.imgs[m]
                 for cand in toc_code_keys(img, lo, hi):
                     if cand in cands: continue
-                    r = toc_opens(cand, t)
-                    if r is None:   # no shader library in this container: the first key from main is taken as the game's key and kept for the containers that have one
-                        key, how = cand, 'main'; break
-                    if r: key, how = cand, 'main'; judged = True; break
+                    if toc_opens(cand, t): key, how = cand, 'main'; break
                 if key: break
         out[t.path] = key
         if key and key not in found: found.append(key)
@@ -635,8 +627,9 @@ class Toc:
         hsz, n, nblk, bsz, nmeth, mlen, self.block_size, dsz, nparts = struct.unpack_from('<9I', b, 20)
         if bsz != 12: raise ValueError(f'{path}: compression block entries of {bsz} bytes')
         self.encrypted, self.parts = b[80] >> 1 & 1, nparts
-        # PEANUTS: the encryption key GUID the header names (all zero: Unreal's default key, which a game's own key does not open). An encrypted container whose data
-        # was written with the default key is opened by the default key, never by one of the game's - find_toc_key holds a game's key to the GUID it was found for
+        # PEANUTS: the encryption key GUID the header names. All zero means the container was given no key of its own, so it uses Unreal's default key - which, for a
+        # game that ships one key, is the game's own (DRAGON QUEST MONSTERS: The Withered World). It is recorded, not decided on: find_toc_key tries the game's keys
+        # against the container's own data like any other's
         self.key_guid = b[64:80]
         nseeds = struct.unpack_from('<I', b, 84)[0] if self.version >= 4 else 0
         self.part_size = struct.unpack_from('<Q', b, 88)[0] if self.version >= 3 and nparts > 1 else 1 << 64
