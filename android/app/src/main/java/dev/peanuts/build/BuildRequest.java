@@ -59,12 +59,22 @@ public final class BuildRequest {
         return new ArrayList<>(l);
     }
 
-    /** The name as a file and folder name: <Name>.nup inside <Name>/ */
+    /**
+     * The .nup's file and folder name: the title ID, always — {@code <TITLE ID>/<TITLE ID>.nup}.
+     *
+     * PEANUTS: it used to be the game's name, which made the name decide a path, not just a card. A
+     * name is not a stable identifier: the app fills it from the Library's scan, so building a game
+     * before it was scanned (a fresh install, a dump just added) imported it as
+     * {@code 010043B013C5C000/010043B013C5C000.nup}, and scanning first imported the same game as
+     * {@code NEO The World Ends with You/NEO The World Ends with You.nup} — two full copies of a
+     * 6 GB game, with whichever one the game page found deciding what played. A title ID is the one
+     * name a build cannot get wrong, and the player's name for the game stays where names belong:
+     * the build card, the history and the Library row.
+     *
+     * A collection's .nup keeps its application ID (BuildService.nupName), so its games share one file.
+     */
     String fileName() {
-        String n = name == null || name.trim().isEmpty() ? titleId : name.trim();
-        n = n.replaceAll("[\\\\/:*?\"<>|\\x00-\\x1f]", "").replaceAll("\\s+", " ").trim();
-        if (n.isEmpty()) n = titleId;
-        return n.length() > 80 ? n.substring(0, 80).trim() : n;
+        return titleId == null ? "" : titleId.toUpperCase(java.util.Locale.ROOT);
     }
 
     /**
