@@ -155,3 +155,61 @@ PY
 ```
 
 The two must be equal.
+
+### b22 — the four games on the b21 base, 2026-12-13
+
+`peanuts-forked-b22.apk` — 100,342,087 B, md5 `a552c20f3982a14372c4b5d7472c07c1`,
+Drive `1-lhUAW6GXiw5B5qVPqUL786Jz073SbaQ`. Package `dev.nxnative.android.pforked`, cert
+`E5:5C:E5:41…0C:FC` (fork key, RSA verify + fingerprint both checked), stamp
+`09edfb9d968a8409` recomputed-verified, 206 games.
+
+Base is **b21**, not b12. Same repack path as v1.4b, one command, three entries changed
+(`assets/kits/index.tsv`, `assets/pack/tools.zip`, `assets/pack/version.txt`), 0 misaligned
+STORED entries, all 17 `lib/` entries byte-identical to b21. This supersedes v1.4b, which was
+the same four games on the much older v1.2 base.
+
+## What b21 actually is, and three corrections
+
+b21 is not "b12 plus games". Comparing the two APKs entry by entry: **all 755 entries are
+identical except `assets/pack/tools.zip`** — and `lib/` is *byte-identical* between them
+(`libnxhost.so` is the same SHA-256 in both). b12 already carried native libs. The size
+difference is `tools.zip` growing 5.1 MB → 64.9 MB, because b21 ships **1,632 `shader_map.tsv`
+and `shader_pairs.tsv` tables** (337 MB uncompressed) for 173 games. It is a *data* superset,
+not a code superset.
+
+So, corrected:
+
+1. **"b12 is a plain installable app without the native host" — wrong.** b12 is a fork build with
+   the full native runtime.
+2. **"b21 carries the native work, so it is the better base for code" — wrong.** b21's code is
+   the same code as b12's. The base change is worth it for the shader tables, not the code.
+3. **"v1.4b lacks the perf fixes" — too broad.** b12/b21's `libnxhost.so` already contains
+   `DM_VK_IMG_DEAD` and `DM_VK_TEX_LINGER_FRESH`, i.e. the gates this branch's `vka_dgates.h`
+   lists. The deswizzle work, #2980 and #2982 are still absent.
+
+## What the native-libs zips are, and which branch they came from
+
+`native-libs (1|2)`, `native-libs-dev`, `native-libs-dev2` are Gradle intermediates
+(`intermediates/{cxx,merged_native_libs,stripped_native_libs}/…/arm64-v8a/`), 7 libs each, not
+APK-ready trees. The `stripped_native_libs` copies are what belongs in `lib/arm64-v8a/`;
+unstripped `libnxhost.so` is 118 MB against the stripped 15 MB.
+
+`native-libs-dev2.zip` (md5 `32f7e8c698718c6ca8d309fd07e2fc5f`) is **newer than b21 and not a
+CI equivalent of this branch.** Evidence it is dev2 @ `0d9aa3276`, not our branch:
+
+- its `.rodata` carries `DM_VK_IMG_GPU_ONCE`, which our branch does not have at all — it exists
+  only on `dev2` / `up/dev` (`d6c53de08`);
+- its gate set is exactly dev2's `vka_dgates.h` (`IMG_DECL_REMAKE`, `IMG_DEAD`,
+  `TEX_LINGER_FRESH`, `IMG_GPU_ONCE`) with **no `DM_VK_B2T_VOLUME`** — i.e. no #2982;
+- our branch's four deswizzle commits (`03dd4f436`, `23e41f764`, `93829f60b`, `0cfbb9a35`) are
+  in **no** remote branch, and there is no `DM_VK_DESWIZZLE`/band switch in the binary;
+- the build timestamp (2026-12-12 20:11) lands two minutes after dev2's tip `7000e5888`.
+
+**These libs are a real, current, optimized build** — clang 19, `-O1` for most of the host and
+`-O2` for `vk_android/*.c` per `android/host/CMakeLists.txt`, stripped, RELRO + BIND_NOW, and
+every exported function is byte-for-byte the same size as b21's. They are a good runtime. They
+are **not** this branch.
+
+The profile schema is identical between dev2 and this branch (`gen_runtime_profile.py` is
+unchanged since the common base `8d8214e74`), so a dev2-built host does accept this branch's
+shipped `profile.bin` data — a lib swap is possible without a schema rebuild.
