@@ -372,7 +372,7 @@ jobs:
           # A build with one profile in tools.zip is a one-game build, not a release: say so
           # plainly rather than letting the game check above be the only symptom.
           PC=$(gv 'game profiles in tools.zip')
-          [ "${PC:-0}" -ge 200 ] 2>/dev/null || die "tools.zip carries only $PC profiles: this is a one-game build (workflow mode=$MODE), not a release APK"
+          [ "${PC:-0}" -ge 200 ] 2>/dev/null || die "tools.zip carries only $PC profiles: this is a one-game build, not a release APK (dispatch with mode=all, or no mode at all)"
           "$GITHUB_WORKSPACE/peanuts/scripts/ci-report.sh" "build-apk: the APK is built" "$LOG"
 
       # PEANUTS: the APK a phone can actually install. The build above is the upstream app: package
