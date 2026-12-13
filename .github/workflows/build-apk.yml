@@ -232,9 +232,15 @@ jobs:
           # for one game. The old default was 'one', which silently made every push build an APK
           # with a single game in it (run 49038129846: 22 MB, one host library) -- not the APK
           # this repo ships.
-          if [ -z "$MODE" ]; then
-            if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then MODE=one; else MODE=all; fi
-          fi
+          # PEANUTS: the default is ALL the games, whatever started the run. This used to
+          # answer "one" for a workflow_dispatch, which defaulted TITLE_ID to Breath of the
+          # Wild: a dispatched build then shipped an APK whose NX_PROFILES listed all 211 games
+          # while its tools.zip carried one profile, so every other game refused to build.
+          # It went unnoticed because the builds that shipped (v2.2, v2.3) were push runs,
+          # where this branch said "all". v2.4 was the first dispatched build after the push
+          # trigger was removed, and the nine-game contents check caught it.
+          # Ask for one game explicitly: dispatch with mode=one and a title_id.
+          if [ -z "$MODE" ]; then MODE=all; fi
           ARGS=()
           # PEANUTS: the app players install, not the bare test app. build.gradle compiles
           # libnximport.so -- the importer: prod.keys, NSP/XCI -> .nup, the firmware's fonts --
@@ -363,6 +369,10 @@ jobs:
           [ -z "$MISS" ] || die "tools.zip lacks these v2.2/v2.3 games:$MISS"
           echo "v2.2/v2.3 games in tools.zip: 9 of 9"
           echo "tools.zip profile count: $(gv 'game profiles in tools.zip')"
+          # A build with one profile in tools.zip is a one-game build, not a release: say so
+          # plainly rather than letting the game check above be the only symptom.
+          PC=$(gv 'game profiles in tools.zip')
+          [ "${PC:-0}" -ge 200 ] 2>/dev/null || die "tools.zip carries only $PC profiles: this is a one-game build (workflow mode=$MODE), not a release APK"
           "$GITHUB_WORKSPACE/peanuts/scripts/ci-report.sh" "build-apk: the APK is built" "$LOG"
 
       # PEANUTS: the APK a phone can actually install. The build above is the upstream app: package
