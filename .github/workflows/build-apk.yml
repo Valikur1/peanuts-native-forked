@@ -338,10 +338,23 @@ jobs:
             echo "package: $(peanuts/scripts/apk-package.sh "$APK")"
           } > "$LOG" 2>&1
           cat "$LOG"
-          grep -q 'uepak.py TocKeyless: 1' "$LOG" || { echo "the APK's tools.zip has no uepak.py with TocKeyless: not this tree's"; exit 1; }
-          [ "$(sed -n 's/^uepak.py break_ok: //p' "$LOG")" -gt 0 ] || { echo "the APK's uepak.py has no break_ok: not the DQ fix"; exit 1; }
+          # Every assertion says WHICH one failed in the annotation: the job log is not fetchable from
+          # this client, so a bare exit code tells the next fix nothing (49119225966 failed here with 11).
+          die() { echo "::error::APK check: $1"; echo "APK check FAILED: $1"; exit 1; }
+          gv() { sed -n "s/^$1: //p" "$LOG" | head -1; }
+          [ "$(gv 'uepak.py TocKeyless')" = 1 ] || die "uepak.py has no TocKeyless ($(gv 'uepak.py TocKeyless')): not this tree's"
+          [ "$(gv 'uepak.py break_ok')" -gt 0 ] 2>/dev/null || die "uepak.py has no break_ok ($(gv 'uepak.py break_ok')): not the DQ fix"
           # the importer: a -PnxApp=peanuts build has it; the bare test app does not and cannot take keys or a firmware
-          [ "$(sed -n 's/^libnximport.so: //p' "$LOG")" -ge 1 ] || { echo "the APK has no libnximport.so: not built as the Peanuts app (-PnxApp=peanuts), so keys and firmware cannot be added on it"; exit 1; }
+          [ "$(gv 'libnximport.so')" -ge 1 ] 2>/dev/null || die "no libnximport.so ($(gv 'libnximport.so')): not built as the Peanuts app (-PnxApp=peanuts)"
+          # the seven games this build adds must be in the kit's profile set (they are the point of v2.2)
+          MISS=""
+          for t in 0100B1A00D8CE000 010018100CD46000 010087701B092000 01006DC010326000 010060700AC50000 0100BC300CB48000 01008EE0177A8000; do
+            n=$(unzip -l /tmp/tools.zip | grep -c "dm/games/$t/" || true)
+            [ "$n" -ge 1 ] || MISS="$MISS $t"
+          done
+          [ -z "$MISS" ] || die "tools.zip lacks these v2.2 games:$MISS"
+          echo "v2.2 games in tools.zip: 7 of 7"
+          echo "tools.zip profile count: $(gv 'game profiles in tools.zip')"
           "$GITHUB_WORKSPACE/peanuts/scripts/ci-report.sh" "build-apk: the APK is built" "$LOG"
 
       # PEANUTS: the APK a phone can actually install. The build above is the upstream app: package
