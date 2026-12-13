@@ -338,12 +338,62 @@ jobs:
           [ "$(sed -n 's/^libnximport.so: //p' "$LOG")" -ge 1 ] || { echo "the APK has no libnximport.so: not built as the Peanuts app (-PnxApp=peanuts), so keys and firmware cannot be added on it"; exit 1; }
           "$GITHUB_WORKSPACE/peanuts/scripts/ci-report.sh" "build-apk: the APK is built" "$LOG"
 
+      # PEANUTS: the APK a phone can actually install. The build above is the upstream app: package
+      # dev.nxnative.android.peanuts, signed with this runner's throwaway debug key. The fork lives at
+      # dev.nxnative.android.pforked under another key, so that APK is refused with "package conflicts
+      # with an existing package" -- it is upstream's app, not the fork's. This step retargets the
+      # package id (package_second_app.py, byte patch) and re-signs with the fork key
+      # (fix_dex_and_sign.py, v2), which is what makes it install over an existing fork build.
+      #
+      # The key is a repository secret: FORK_KEY (PEM, the private key) and FORK_CERT (PEM). Both are
+      # google_drive/key/peanuts-forked.key and .crt, whose certificate is
+      # E5:5C:E5:41:32:5C:B6:20:94:65:43:42:6E:45:2A:30:22:2C:94:BA:AD:BC:34:4F:6E:DE:58:C9:DB:4B:0C:FC.
+      # Without them the fork APK is not made and this step says so: an unsigned or debug-signed APK
+      # under the fork's package would be a worse thing to hand a player than no APK.
+      - name: Make the installable fork APK
+        if: success()
+        env:
+          FORK_KEY: ${{ secrets.FORK_KEY }}
+          FORK_CERT: ${{ secrets.FORK_CERT }}
+        run: |
+          set -uo pipefail
+          if [ -z "${FORK_KEY:-}" ] || [ -z "${FORK_CERT:-}" ]; then
+            echo "::warning::FORK_KEY/FORK_CERT are not set: the fork APK was not made, only the upstream one."
+            echo "Add them (google_drive/key/peanuts-forked.key and .crt) to make this run produce the installable fork APK."
+            exit 0
+          fi
+          KEYDIR="$RUNNER_TEMP/forkkey"
+          mkdir -p "$KEYDIR"
+          printf '%s\n' "$FORK_KEY"  > "$KEYDIR/peanuts-forked.key"
+          printf '%s\n' "$FORK_CERT" > "$KEYDIR/peanuts-forked.crt"
+          # the signer must be the fork's key, not a newly generated one: say so before signing
+          python3 - "$KEYDIR/peanuts-forked.crt" <<'PYC'
+          import sys
+          from cryptography import x509
+          from cryptography.hazmat.primitives import hashes
+          c = x509.load_pem_x509_certificate(open(sys.argv[1], 'rb').read())
+          fp = c.fingerprint(hashes.SHA256()).hex().upper()
+          want = 'E55CE541325CB620946543426E452A30222C94BAADBC344F6EDE58C9DB4B0CFC'
+          print('  fork key: %s' % fp)
+          if fp != want:
+              raise SystemExit('FORK_CERT is not the fork key (%s): refusing to sign' % fp)
+          PYC
+          SRC=$(find android/app/build/outputs/apk -name '*.apk' | head -1)
+          [ -n "$SRC" ] || { echo "no APK to package"; exit 1; }
+          OUT="$GITHUB_WORKSPACE/Peanuts-Forked-$(cat FORKED-VERSION).apk"
+          python3 scripts/package_second_app.py "$SRC" "$RUNNER_TEMP/forked.apk"
+          python3 scripts/fix_dex_and_sign.py "$RUNNER_TEMP/forked.apk" "$OUT" "$KEYDIR"
+          echo "  fork APK: $OUT ($(stat -c%s "$OUT") bytes)"
+          sha256sum "$OUT"
+
       - name: Upload APK
         if: success()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: peanuts-apk
-          path: android/app/build/outputs/apk/**/*.apk
+          path: |
+            android/app/build/outputs/apk/**/*.apk
+            Peanuts-Forked-*.apk
           if-no-files-found: error
           retention-days: 14
 
