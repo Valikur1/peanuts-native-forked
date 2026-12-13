@@ -36,6 +36,10 @@ on:
         description: 'When mode=one: the title ID to build'
         required: false
         default: '01007EF00011E000'
+      app_id:
+        description: 'Package suffix. Empty: the Peanuts app (dev.nxnative.android.peanuts), which REPLACES an installed app of that name only if it was signed with this key. A word ("dev", "test"): installs beside it as dev.nxnative.android.<word> (-PnxAppId), with its own files folder -- use this when Android says "package conflicts with an existing package"'
+        required: false
+        default: ''
       pack_engine:
         description: 'fake = simulated packer (proves the native half builds); native = needs a prebuilt stage'
         type: choice
@@ -201,6 +205,7 @@ jobs:
           TITLE_ID: ${{ github.event.inputs.title_id || '01007EF00011E000' }}
           GENERIC: ${{ github.event.inputs.generic_host || 'true' }}
           PACK_ENGINE: ${{ github.event.inputs.pack_engine || 'native' }}
+          APP_ID: ${{ github.event.inputs.app_id }}
         run: |
           set -uo pipefail
           # The trap goes on before anything can fail: with `set -e` first, a failing gradle
@@ -224,6 +229,12 @@ jobs:
           # not in this build" and a firmware could never be added (owner report, 2026-12-13).
           # Every build shipped before this one was a -PnxApp=peanuts build.
           ARGS+=("-PnxApp=peanuts")
+          # PEANUTS: a build that must not collide with an app of the same package already on the
+          # phone. Android answers "package conflicts with an existing package" when the installed
+          # dev.nxnative.android.peanuts was signed with another key (every build shipped before
+          # 2026-12-12 was: the sandbox lost the first key). -PnxAppId moves this build to
+          # dev.nxnative.android.<APP_ID>, its own package and files folder, so it installs beside it.
+          if [ -n "${APP_ID:-}" ]; then ARGS+=("-PnxAppId=$APP_ID"); fi
           if [ "$MODE" = "one" ]; then
             ARGS+=("-PnxGames=$TITLE_ID")
             ARGS+=("-PnxVersion=${APP_VERSION:-0.2.1-dev}")   # a one-game bring-up build: never the version the update check looks for
@@ -306,6 +317,9 @@ jobs:
             echo "libnxhost.so: $(unzip -l "$APK" | grep -c 'lib/arm64-v8a/libnxhost[.]so$')"
             echo "classes.dex names dev.peanuts: $(unzip -p "$APK" classes.dex | strings | grep -c 'dev/peanuts' || true)"
             echo "kit signing key in classes.dex: $(unzip -p "$APK" classes.dex | grep -c 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE' || true)"
+            # the manifest is binary XML; its string pool is UTF-16, so the package name survives a
+            # strip of the NULs, and it is the shortest of the dev.nxnative.android... runs
+            echo "package: $(peanuts/scripts/apk-package.sh "$APK")"
           } > "$LOG" 2>&1
           cat "$LOG"
           grep -q 'uepak.py TocKeyless: 1' "$LOG" || { echo "the APK's tools.zip has no uepak.py with TocKeyless: not this tree's"; exit 1; }
