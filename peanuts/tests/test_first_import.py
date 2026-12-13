@@ -205,7 +205,8 @@ class Wiring(unittest.TestCase):
         self.assertIn('File dest = chosen == null ? null : PeanutsPrefs.buildGameDir(chosen, t.titleId);', ui)
         self.assertIn('File target = dest != null ? new File(dest, "pack") : dev.nxnative.android.AppStorage.pack(a, t.titleId);', ui)
         # the job Build would go on with: an NSP's .nup goes into the build folder's <title ID> when one applies, and its work folder beside it
-        self.assertIn('File dir = again ? importDest : buildGameDir != null ? buildGameDir : new File(r.gameDir, nupName(r))', svc)
+        # PEANUTS: the folder is the game's title ID (BuildRequest.folderName), not the .nup's name, so where it goes cannot change with the name
+        self.assertIn('File dir = again ? importDest : buildGameDir != null ? buildGameDir : new File(r.gameDir, r.folderName())', svc)
         self.assertIn('File buildDir = dest != null ? dest : PeanutsPrefs.buildGameDir(a, t.titleId);', ui)
         self.assertIn('if (chosenUpdate != null && chosenUpdate.needsImport()) { s.update = chosenUpdate.file;', text(OWN / 'ui/GameSheet.java'))
         self.assertIn('long version = chosenUpdate != null && chosenUpdate.needsImport() ? chosenUpdate.version : t.base.version;', ui)

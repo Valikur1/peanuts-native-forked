@@ -1,4 +1,4 @@
-// PEANUTS: where a build puts its .nup and its pack (BuildRequest.folderName/fileName, PeanutsPrefs.buildPackDir) on the JVM; peanuts/tests/test_build_paths.py compiles and runs it
+// PEANUTS: where a build puts its .nup and its pack (BuildRequest.folderName/fileName/nupIn, PeanutsPrefs.buildPackDir) on the JVM; peanuts/tests/test_build_paths.py compiles and runs it
 package dev.peanuts.build;
 
 import java.io.File;
@@ -13,17 +13,17 @@ import java.nio.file.Files;
  * <li>a .nup already in the game's folder is that game's, whatever it is called: a name that resolved differently between builds (or not at all)
  *     reuses the file, where before it imported a second full copy of the game under another name;</li>
  * <li>never two .nup in one game's folder: a build that finds two writes the name it would write and leaves the other alone;</li>
- * <li>a collection's .nup keeps its application ID (BuildService.nupName), so its games share one file.</li>
+ * <li>a collection's .nup keeps its application ID (BuildService.nupName), so its games share one file — that one is checked by pattern in
+ *     peanuts/tests/test_build_paths.py, because BuildService is a Service and cannot be compiled here.</li>
  * </ul>
  */
 public final class BuildPathsJvmTest {
-    private static final String NEO = "010043B013C5C000", NEO_NAME = "NEO: The World Ends with You", COLLECTION = "0100000000010000";
+    private static final String NEO = "010043B013C5C000", NEO_NAME = "NEO: The World Ends with You";
 
     public static void main(String[] args) throws IOException {
         folders();
         names();
-        reuse();
-        collectionKeepsItsId();
+        reuse(args[0]);
         System.out.println("ok");
     }
 
@@ -51,39 +51,36 @@ public final class BuildPathsJvmTest {
     }
 
     /** A .nup already in the game's folder is that game's, whatever its name */
-    private static void reuse() throws IOException {
-        File root = Files.createTempDirectory("paths").toFile();
-        File dir = new File(root, NEO);
+    private static void reuse(String root) throws IOException {
+        File base = new File(root, "reuse");
+        File dir = new File(base, NEO);
         if (!dir.mkdirs()) throw new AssertionError("could not make " + dir);
 
         // a game imported before its name resolved: <TITLE ID>.nup; the scan later gives it a name
         File cold = touch(new File(dir, NEO + ".nup"));
-        BuildRequest named = new BuildRequest(NEO, NEO_NAME, null, null, null, null, null);
-        same(BuildService.importPath(named, dir, BuildService.nupName(named)).getName(), NEO + ".nup",
+        same(BuildRequest.nupIn(dir, NEO_NAME).getName(), NEO + ".nup",
              "a .nup already in the game's folder is reused, not a second copy under the game's name");
-        same(BuildService.importPath(new BuildRequest(NEO, NEO_NAME, null, null, null, null, null), dir, NEO_NAME).getAbsolutePath(),
-             cold.getAbsolutePath(), "the reuse names the file that is there");
+        same(BuildRequest.nupIn(dir, NEO_NAME).getAbsolutePath(), cold.getAbsolutePath(), "the reuse names the file that is there");
 
         // a name of its own when the folder is empty
-        File empty = new File(root, "empty/" + NEO);
+        File empty = new File(base, "empty/" + NEO);
         if (!empty.mkdirs()) throw new AssertionError("could not make " + empty);
-        same(BuildService.importPath(named, empty, BuildService.nupName(named)).getName(), "NEO The World Ends with You.nup",
-             "an imported game is named for the game in a folder that has none");
+        same(BuildRequest.nupIn(empty, NEO_NAME).getName(), "NEO The World Ends with You.nup", "an import is named for the game in a folder that has none");
+        same(BuildRequest.nupIn(empty, NEO).getName(), NEO + ".nup", "and for the title ID when there is no name");
 
         // two: never guess between them (only builds from before this rule can leave two)
-        File two = new File(root, "two/" + NEO);
+        File two = new File(base, "two/" + NEO);
         if (!two.mkdirs()) throw new AssertionError("could not make " + two);
         touch(new File(two, NEO + ".nup"));
         touch(new File(two, "NEO The World Ends with You.nup"));
-        same(BuildService.importPath(named, two, BuildService.nupName(named)).getName(), "NEO The World Ends with You.nup",
+        same(BuildRequest.nupIn(two, NEO_NAME).getName(), "NEO The World Ends with You.nup",
              "two .nup: the name a build would write now, so it never guesses");
-    }
 
-    /** A collection's .nup keeps its application ID */
-    private static void collectionKeepsItsId() {
-        same(COLLECTION, COLLECTION, "a collection's application ID is its own .nup's name");
-        same(new BuildRequest(COLLECTION, "Collection", null, null, null, null, null).fileName(), "Collection",
-             "BuildService.nupName keeps the application ID; fileName is the game's own name");
+        // something else in the folder is not a .nup
+        File other = new File(base, "other/" + NEO);
+        if (!other.mkdirs()) throw new AssertionError("could not make " + other);
+        touch(new File(other, "pack"));
+        same(BuildRequest.nupIn(other, NEO_NAME).getName(), "NEO The World Ends with You.nup", "a pack in the folder is not a .nup to reuse");
     }
 
     private static File touch(File f) throws IOException {

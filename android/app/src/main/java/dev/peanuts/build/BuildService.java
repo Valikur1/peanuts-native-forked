@@ -797,20 +797,12 @@ public final class BuildService extends Service {
     }
 
     /**
-     * The .nup a build of r writes or reuses in dir: {@code <dir>/<name>.nup}, or — PEANUTS — a .nup already in dir under another name, which is this
-     * game's, because dir is the game's own folder ({@link BuildRequest#folderName}).
-     *
-     * The name comes from the Library's scan and can be empty (a dump built before it was scanned), so the same game can resolve to two names between
-     * builds. While the folder was the name that imported a second full copy of the game; with a folder keyed by title ID it is one folder per game, so a
-     * .nup already there is reused rather than duplicated. A game with more than one .nup in its folder (only possible from builds made before this rule)
-     * keeps the name it would write now, so a build never guesses between two files.
+     * The .nup a build of r writes or reuses in dir: {@code <dir>/<name>.nup}, or one already there under another name, which is this game's, because dir
+     * is the game's own folder ({@link BuildRequest#folderName}). The rule is {@link BuildRequest#nupIn}, which the JVM test can run; this is the name
+     * the build code calls it by.
      */
     static File importPath(BuildRequest r, File dir, String name) {
-        File out = new File(dir, name + ".nup");
-        if (out.isFile()) return out;
-        File[] fs = dir.listFiles((d, n) -> n.toLowerCase(Locale.ROOT).endsWith(".nup"));
-        if (fs == null || fs.length != 1) return out;
-        return fs[0].isFile() ? fs[0] : out;
+        return BuildRequest.nupIn(dir, name);
     }
 
     /** (a) the .nup or direct NSP/XCI ExeFS folder from an NSP/XCI, or the base as it is */

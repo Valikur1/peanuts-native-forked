@@ -86,6 +86,23 @@ public final class BuildRequest {
     }
 
     /**
+     * The .nup a build of this game writes or reuses in its folder: {@code <dir>/<name>.nup}, or one already in dir under another name.
+     *
+     * <p>dir is the game's own folder ({@link #folderName}), so a .nup in it is this game's whatever it is called. A name resolved differently between
+     * two builds is therefore not a second copy: the file that is there is reused. A folder with more than one .nup (only possible from builds made
+     * before the folder became the title ID) keeps the name a build would write now, so a build never guesses between two files.
+     *
+     * <p>Pure, and here rather than in BuildService, so the rule can be run: BuildService cannot be (it is an Android Service).
+     */
+    static File nupIn(File dir, String name) {
+        File out = new File(dir, name + ".nup");
+        if (out.isFile()) return out;
+        File[] fs = dir.listFiles((d, n) -> n.toLowerCase(java.util.Locale.ROOT).endsWith(".nup"));
+        if (fs == null || fs.length != 1) return out;
+        return fs[0].isFile() ? fs[0] : out;
+    }
+
+    /**
      * The update and DLC files this build leaves out (GitHub issue #2494): a dump folder as the base skips the import, and only the import takes in separate
      * files; the pack reads a dump folder's DLC from inside it (dlc/ or addons/, scripts/pack_dump.py). Empty for an NSP/XCI, a .nup or a direct NSP/XCI folder
      */

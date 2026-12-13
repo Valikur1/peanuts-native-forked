@@ -8,7 +8,7 @@ PEANUTS (owner, 2026-12-13): "folder as TitleID then the nup is the original gam
 The folder is the title ID because it decides WHERE a game's files are: it used to be the game's name, which the app fills from the Library's scan, so a
 game built before it was scanned went to <TITLE ID>/ and, scanned first, to <Name>/ — two full copies of one game, with whichever the game page found
 deciding what played. The .nup keeps the game's name, which is what a player sees in a file manager; a name that resolved differently between builds is
-reused rather than duplicated, because a .nup already in the game's folder is that game's (BuildService.importPath).
+reused rather than duplicated, because a .nup already in the game's folder is that game's (BuildRequest.nupIn).
 
 The JVM half (BuildPathsJvmTest, android/app/src/jvmtest) runs where a JDK is; the source checks below run always.
 """
@@ -47,10 +47,12 @@ class Source(unittest.TestCase):
         'the import builds its folder from the title ID'
 
     def test_an_existing_nup_is_reused(self):
-        src = read(BUILD / 'BuildService.java')
-        self.assertIn('static File importPath(BuildRequest r, File dir, String name)', src, 'importPath: a .nup already in the game\'s folder is reused')
-        self.assertIn('File out = again ? replace : importPath(r, dir, nupName(r));', src, 'the import site uses it')
-        self.assertEqual(src.count('importPath(r, dir, nupName(r))'), 3,
+        svc, req = read(BUILD / 'BuildService.java'), read(BUILD / 'BuildRequest.java')
+        # the rule itself lives in BuildRequest.nupIn, which is pure and so can be run (BuildService is a Service: the JVM test cannot compile it)
+        self.assertIn('static File nupIn(File dir, String name)', req, 'nupIn: a .nup already in the game\'s folder is reused')
+        self.assertIn('return BuildRequest.nupIn(dir, name);', svc, 'BuildService.importPath is the name the build code calls it by')
+        self.assertIn('static File importPath(BuildRequest r, File dir, String name)', svc, 'importPath stays the call site')
+        self.assertEqual(svc.count('importPath(r, dir, nupName(r))'), 3,
                          'every site that names a .nup uses it: stepImport, the direct-to-.nup conversion, and importPart (the .part beside it)')
 
     def test_a_collection_keeps_its_application_id(self):

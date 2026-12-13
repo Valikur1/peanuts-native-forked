@@ -1225,6 +1225,15 @@ Everyone who brought code, games and tools to Peanuts Native, with what they mad
 
 </details>
 
+<details>
+<summary><b>0ore</b></summary>
+
+[github.com/0ore](https://github.com/0ore)
+
+- **Brought to Peanuts Native:** JUMP FORCE - Deluxe Edition
+
+</details>
+
 <!-- PEANUTS end: the contributors -->
 
 ### License <!-- PEANUTS -->
