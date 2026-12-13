@@ -65,3 +65,32 @@ Does **not** prove:
 From the run page: Actions → `build-apk` → run `49043191441` (or `49042211918`) → **Artifacts**
 → `peanuts-apk`. Both are native-engine APKs of commit `a452d906`; `md5sum` is
 `1b8e9b0d1023a72bd65e5f171fe8c6c8` or `f2b1b4f1ce60e1fce68d1d859451a6f6`.
+
+## The 2026-12-13 builds: what the owner confirmed on the phone
+
+Everything in this section was **run on the device** (AYN Odin2, Android 13), not inferred from CI.
+
+| run | commit | md5 | package |
+|---|---|---|---|
+| `49056599608` | `0529a267` | `34ac0ecf87fef363b698b66ee38906d9` | `dev.nxnative.android.peanutsdev` |
+| `49058381187` | `5842e46c` | `9bfa5495c054bc47cf3b9f0b034720c3` | `dev.nxnative.android.peanutsdev` |
+
+Both are 138,431,978 B, 202 profiles, `libnximport.so` present (the real app, `-PnxApp=peanuts`).
+
+Confirmed working on the phone:
+
+* **JUMP FORCE – Deluxe Edition, The Great Ace Attorney Chronicles, Stardew Valley, NEO: The World
+  Ends with You** compile and run.
+* The **naming convention and pack placement** (`5842e46c`): a game's folder is its title ID, the
+  `.nup` inside is the game's name, and `pack` sits beside it —
+  `<game folder>/<TITLE ID>/<Name>.nup` + `<game folder>/<TITLE ID>/pack`. "Naming convention is
+  proper. Packs are in the folder as well" (owner).
+
+**DRAGON QUEST MONSTERS was dropped** (`2d1de35d`, owner): it builds too slowly on the phone to be
+usable. Its container opened (the `uepak.py` key fixes `5627a1ea` and `b77f50d5` work — the 8m26s
+stall was a full scan of `main` forced by a list comprehension inside `next()`, not the decryption),
+but 26,397 shaders still had to be decoded and translated. The container work stays for the other
+IoStore profiles. RECOVERED-PROFILES.md records the drop.
+
+Not yet done: **`main` has none of this.** It is all on `arena/010cba7f-peanuts-native-forked`, and
+merging is a separate, deliberate step (owner, 2026-12-13: not yet).
