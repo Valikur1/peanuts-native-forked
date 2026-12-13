@@ -51,11 +51,19 @@ on:
         description: 'Build one libnxhost.so for all titles (-PnxGenericHost=true)'
         type: boolean
         default: true
+  # PEANUTS: no push trigger. It was here so the workflow could be started by pushing
+  # it -- a workflow_dispatch run needed the file on the default branch, which the fork's
+  # rules did not allow at the time. The file is on main now, so dispatch works and the
+  # push trigger only ever fired by accident: 33 of 40 runs in one day were pushes, and
+  # most were documentation commits that each built a full ~250 MB APK for nothing.
+  #
+  # A build is now started on purpose: the Actions tab's Run workflow button, or
+  # `gh workflow run build-apk.yml --ref <branch>`. If a change to this file needs to
+  # prove itself, use that -- do not reintroduce a catch-all push trigger.
   push:
-    # Any branch that touches this file, so the workflow can be started by pushing it
-    # rather than only from the default branch's Actions tab (a workflow_dispatch run
-    # needs the file on the default branch, where the fork's rules may not allow it).
-    branches: ['**']
+    branches: [main]
+    paths:
+      - '.github/workflows/build-apk.yml'
 
 permissions:
   # read for the checkout; write only so a failed stage build can post its own log tail as a
