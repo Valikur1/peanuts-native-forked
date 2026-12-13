@@ -246,8 +246,11 @@ jobs:
             ARGS+=("-PnxVersion=${APP_VERSION:-0.2.1-dev}")   # a one-game bring-up build: never the version the update check looks for
           else
             ARGS+=("-PnxKits=bundled")
-            # the version the app shows and the update check compares: peanuts/VERSION. The key here
-            # is the debug one, so the app calls this build "...-dev" and it cannot pass for a release.
+            # PEANUTS: the fork's own identity. -PnxForked makes the app "Peanuts Forked" and gives it
+            # the fork version from FORKED-VERSION (v2.1) as its versionName and a rising versionCode,
+            # so Android's App Info names the build that is installed instead of whatever the tree
+            # inherited. peanuts/VERSION is still passed: the kits and profiles are made from it.
+            ARGS+=("-PnxForked=true")
             ARGS+=("-PnxVersion=$(cat ../../peanuts/VERSION)")
           fi
           if [ "$GENERIC" = "false" ] && [ "$MODE" = "all" ]; then

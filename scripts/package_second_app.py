@@ -26,6 +26,11 @@ OLD = b'dev.nxnative.android.peanuts'
 NEW = b'dev.nxnative.android.pforked'      # 'pforked': the -PnxApp suffix convention; 28 chars, same as OLD
 LABEL_OLD = 'Peanuts Native'
 LABEL_NEW = 'Peanuts Forked'
+# PEANUTS: a -PnxForked build already carries "Peanuts Forked" as its own label, so this patch has
+# nothing to do there and must not invent a suffix: it looks for the old name and leaves it alone
+# when it is absent. A "-PnxForked=false" CI build ("Peanuts Native dev") still needs the patch, and
+# its ' dev' is dropped: the fork is called "Peanuts Forked", the version in App Info says which build.
+LABEL_OLD_DEV = 'Peanuts Native dev'
 assert len(NEW) == len(OLD)
 assert len(LABEL_NEW) == len(LABEL_OLD)
 
@@ -50,10 +55,12 @@ def retarget_blob(d, label, required=True):
 def patch_arsc_label(d):
     """The app_name string of the value pool: 'Peanuts Native' -> 'Peanuts Forked'.
 
-    A CI build is called 'Peanuts Native dev' (the debug key is not the release key), one char
-    longer, so the replacement is matched to the old string's length rather than assumed:
-    'Peanuts Native dev' -> 'Peanuts Forked dev.'  Both are 19. Keeping the length identical is
-    what lets this be a byte patch instead of a resource rebuild."""
+    A CI build without -PnxForked is called 'Peanuts Native dev' (the debug key is not the release
+    key). Its ' dev' is dropped: the fork is 'Peanuts Forked' and App Info's version says which
+    build it is. A -PnxForked build already says 'Peanuts Forked' and has nothing to patch here.
+    Either way the lengths differ, so this cannot be the byte patch the rest of the file is: the
+    string is rewritten in place when it fits and the entry is left alone when it already says the
+    name. Keeping every length identical is what lets this stay a patch instead of a rebuild."""
     p, hs = 0x0C, 28
     scount, _, _, sstart, _ = struct.unpack_from('<IIIII', d, p + 8)
     offs = struct.unpack_from(f'<{scount}I', d, p + hs)
@@ -69,15 +76,25 @@ def patch_arsc_label(d):
             nb = ((nb & 0x7F) << 8) | d[q]
             q += 1
         cur = d[q:q + nb].decode('utf-8', 'replace')
-        if not cur.startswith(LABEL_OLD):
-            continue
-        new = LABEL_NEW + cur[len(LABEL_OLD):]        # keeps any ' dev' suffix
-        enc = new.encode('utf-8')
-        assert len(enc) == nb, (cur, new, len(enc), nb)
-        assert n16 == len(new), (cur, new, n16, len(new))
-        d[q:q + nb] = enc
-        return bytes(d), i
-    raise SystemExit(f'app_name string not found in resources.arsc (looked for {LABEL_OLD!r})')
+        if cur.startswith(LABEL_NEW):
+            return bytes(d), i          # -PnxForked: already the fork's name, nothing to do
+        if cur in (LABEL_OLD, LABEL_OLD_DEV):
+            new = LABEL_NEW             # 'Peanuts Forked', never '... dev'
+            enc = new.encode('utf-8')
+            if len(enc) != nb:
+                # 'Peanuts Native dev' is 18 bytes and 'Peanuts Forked' is 14. Shortening the pool
+                # entry in place would move every offset after it, which is exactly the rebuild this
+                # file exists to avoid. A build that is meant to be a fork is made with -PnxForked,
+                # which sets the label as a real resource; this path is for one that was not, so it
+                # says so instead of writing a name with trailing spaces into the launcher.
+                raise SystemExit(
+                    f"app_name is {cur!r} ({nb} bytes) and {LABEL_NEW!r} is 14: this APK's label cannot be "
+                    f"patched to the fork's name without a resource rebuild. Build it with -PnxForked=true, "
+                    f"which sets 'Peanuts Forked' as a real resource.")
+            assert len(enc) == nb, (cur, len(enc), nb)
+            d[q:q + nb] = enc
+            return bytes(d), i
+    return bytes(d), -1                 # no label to patch (a -PnxForked build): not an error
 
 
 def is_dex(name):
