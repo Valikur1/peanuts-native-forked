@@ -65,19 +65,19 @@ if (nxForked && !(forkedVersion ==~ /v\d{1,3}\.[1-9]\d{0,2}/)) throw new GradleE
 def nxForkedId = nxForked && nxApp == 'peanuts' ? "Peanuts Forked ${forkedVersion}" : ''
 // The fork's versionName is its own (v2.1), which is what App Info shows; versionCode is what Android
 // compares to decide an update installs over what is there. -PnxVersionCode still overrides both.
-def nxLabelVersion = nxForked ? forkedVersion.replaceFirst(/^v/, '') : nxVersion
+def nxLabelVersion = nxForked ? forkedVersion : nxVersion   // "v2.1", the fork's own convention, as App Info shows it
 // vX.Y takes the same shape as an upstream X.Y.0 (X*10^7 + Y*10^5), so a fork always sits above the
-// 200003 every earlier fork was patched to and rises v2.1 -> v2.9 -> v3.1 without a special case.
-def nxLabelCode = nxForked ? {
+// 200003 every earlier fork was patched to and rises v2.1 -> v2.9 -> v3.1 with no special case.
+// Written as plain statements, not a closure or a method: `def x = cond ? { ... } : null` gives x
+// the closure itself, and versionCode would be handed that instead of a number.
+if (nxForked && providers.gradleProperty('nxVersionCode').orNull == null) {
     def fm = forkedVersion =~ /^v(\d{1,3})\.(\d{1,3})$/
     if (!fm.matches()) throw new GradleException("nxForked: FORKED-VERSION '$forkedVersion' is not v<major>.<step>")
-    def (major, step) = [(fm.group(1) as long), (fm.group(2) as long)]
+    int major = fm.group(1) as int
+    int step = fm.group(2) as int
     if (major > 200 || step > 99) throw new GradleException("nxForked: FORKED-VERSION '$forkedVersion' does not fit a version code (major up to 200, step up to 99)")
-    // `return`, not a bare `as int` on the last line: a closure's last expression cast to int
-    // yields null, and the version code would silently become 0
-    return (major * 10000000 + step * 100000) as int
-} : null
-if (providers.gradleProperty('nxVersionCode').orNull == null && nxForked) nxVersionCode = nxLabelCode
+    nxVersionCode = major * 10000000 + step * 100000
+}
 // PEANUTS: the release is "Peanuts Native" without -PnxLabel (0.1.11's first APK said "Banana Native peanuts"); any other build of the app "Peanuts Native dev",
 // one beside it "Peanuts Native <its -PnxAppId>" (-PnxAppId=peanutstest: "Peanuts Native peanutstest"), another test app "Peanuts Native <its -PnxApp>"
 def nxLabel = providers.gradleProperty('nxLabel').getOrElse(nxForked ? 'Peanuts Forked' : nxRelease ? 'Peanuts Native' : nxApp ? "Peanuts Native ${nxAppId == 'peanuts' ? 'dev' : nxAppId}" : '')
