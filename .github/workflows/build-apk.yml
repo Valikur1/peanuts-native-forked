@@ -216,10 +216,22 @@ jobs:
             if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then MODE=one; else MODE=all; fi
           fi
           ARGS=()
+          # PEANUTS: the app players install, not the bare test app. build.gradle compiles
+          # libnximport.so -- the importer: prod.keys, NSP/XCI -> .nup, the firmware's fonts --
+          # only for -PnxApp=peanuts, and lists it as a CMake target only then. Earlier
+          # versions of this workflow ran a bare assembleDebug, which made dev.nxnative.android,
+          # the "test" app, with no importer at all: Settings > Console said "The importer is
+          # not in this build" and a firmware could never be added (owner report, 2026-12-13).
+          # Every build shipped before this one was a -PnxApp=peanuts build.
+          ARGS+=("-PnxApp=peanuts")
           if [ "$MODE" = "one" ]; then
             ARGS+=("-PnxGames=$TITLE_ID")
+            ARGS+=("-PnxVersion=${APP_VERSION:-0.2.1-dev}")   # a one-game bring-up build: never the version the update check looks for
           else
             ARGS+=("-PnxKits=bundled")
+            # the version the app shows and the update check compares: peanuts/VERSION. The key here
+            # is the debug one, so the app calls this build "...-dev" and it cannot pass for a release.
+            ARGS+=("-PnxVersion=$(cat ../../peanuts/VERSION)")
           fi
           if [ "$GENERIC" = "false" ] && [ "$MODE" = "all" ]; then
             echo "::error::all titles with a per-title host is ~198 native builds; turn generic_host on"
@@ -286,10 +298,20 @@ jobs:
             echo "classes.dex md5: $(unzip -p "$APK" classes.dex | md5sum | cut -d' ' -f1)"
             echo '--- python.zip ---'
             echo "python.zip: $(unzip -l "$APK" | awk '$0 ~ /assets\/pack\/python\.zip$/ {print $1" bytes"}')"
+            echo '--- the app and what it carries ---'
+            # libnximport.so is the importer (prod.keys, NSP/XCI -> .nup, the firmware's fonts):
+            # without it Settings > Console cannot take keys or a firmware at all.
+            echo "libnximport.so: $(unzip -l "$APK" | grep -c 'lib/arm64-v8a/libnximport[.]so$')"
+            echo "native libraries: $(unzip -l "$APK" | grep -c 'lib/arm64-v8a/.*[.]so$')"
+            echo "libnxhost.so: $(unzip -l "$APK" | grep -c 'lib/arm64-v8a/libnxhost[.]so$')"
+            echo "classes.dex names dev.peanuts: $(unzip -p "$APK" classes.dex | strings | grep -c 'dev/peanuts' || true)"
+            echo "kit signing key in classes.dex: $(unzip -p "$APK" classes.dex | grep -c 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE' || true)"
           } > "$LOG" 2>&1
           cat "$LOG"
           grep -q 'uepak.py TocKeyless: 1' "$LOG" || { echo "the APK's tools.zip has no uepak.py with TocKeyless: not this tree's"; exit 1; }
           [ "$(sed -n 's/^uepak.py break_ok: //p' "$LOG")" -gt 0 ] || { echo "the APK's uepak.py has no break_ok: not the DQ fix"; exit 1; }
+          # the importer: a -PnxApp=peanuts build has it; the bare test app does not and cannot take keys or a firmware
+          [ "$(sed -n 's/^libnximport.so: //p' "$LOG")" -ge 1 ] || { echo "the APK has no libnximport.so: not built as the Peanuts app (-PnxApp=peanuts), so keys and firmware cannot be added on it"; exit 1; }
           peanuts/scripts/ci-report.sh "build-apk: the APK is built" "$LOG"
 
       - name: Upload APK
