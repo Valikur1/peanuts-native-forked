@@ -98,3 +98,25 @@ screen.
 
 **Re-check when**: #1589 and #1233 merge, #1236 is rebased to carry only the
 profile, and the author supplies `smoke.tsv` + the mission log.
+
+## Raidou Remastered (`01002D601ADBA000`) — from scratch, Unity
+
+No upstream work exists: searched main, dev, every PR (title, body, comments),
+every issue, both release lists, and the whole `01002D60…` profile block on
+2026-12-13 — **zero hits**. Nothing to take, nothing to wait for. The owner
+does not own the game but can pull it; deferred 2026-12-13.
+
+**Engine: Unity** — the good case. 113 of 271 profiles here mention Unity,
+shipped versions span 2017.4 through 6000.3, and `unityfs.py` `KNOWN_TREES`
+already carries Shader/ComputeShader layouts for 2017.4, 2018.3, 2019.4,
+2020.3, 2021.2, 2021.3, 2022.3 and 6000.0. The `shaders: 0` dead end (an
+unreadable container needing a device capture first) probably does not apply.
+
+The one likely stop is `no bundle has a Shader type tree of the same hash to
+borrow`; the fix is adding the release's tree to `KNOWN_TREES` from
+AssetRipper's TreeTypeDumps. Versions must match exactly — the table is keyed
+by a hash of the layout.
+
+Plan, toolchain, pipeline and the parts that need the owner's phone are in
+**`RAIDOU-NOTES.md`**. Not opening an upstream PR; this would be a fork-only
+profile.
