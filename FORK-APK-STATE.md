@@ -127,3 +127,31 @@ byte before being used. It is **not** a way to ship the C changes on this branch
 **Pending.** This APK does not contain the branch's native work. Shipping that needs the CI APK
 itself, which needs either a host that can reach `blob.core.windows.net`, or the artifact moved to
 a reachable place (the owner's Drive) after the run.
+
+### v1.4 build 1 was wrong: the stamp
+
+The first v1.4 APK (`621ed9fc…`) is **not usable**. `scripts/apk_profile_repack.py` wrote
+`assets/pack/version.txt` as SHA-256 over `index.tsv` + `tools.zip`, but the launcher computes it
+as SHA-256 over **`python.zip` + `tools.zip`** (`android/app/build.gradle`, `nxPackAssets`). The
+launcher unpacks the packer under that stamp and **reuses an existing folder**, so a stamp that
+cannot match makes it keep the old unpack and never read the new `tools.zip`. The four games would
+not have appeared, and the failure looks like a shader error rather than a missing game.
+
+This is the same defect class as BUILD-21.md's defect 2, which the repacker still had. Fixed in
+`1b7d006dc`. The formula was checked against b21, whose stamp is verified: it ships
+`e80c56aea71780fb`, and its own two archives hash to exactly that.
+
+**Always recompute the stamp from the finished APK before shipping:**
+
+```
+python3 - <<'PY'
+import zipfile, hashlib
+z = zipfile.ZipFile('<apk>')
+h = hashlib.sha256()
+for n in ('python.zip', 'tools.zip'):
+    h.update(n.encode()); h.update(z.read('assets/pack/' + n))
+print(z.read('assets/pack/version.txt').decode().strip(), h.hexdigest()[:16])
+PY
+```
+
+The two must be equal.
