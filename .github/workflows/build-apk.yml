@@ -308,7 +308,7 @@ jobs:
             echo "uepak.py break_ok: $(unzip -p /tmp/tools.zip dm/gfx/tools/uepak.py | grep -c 'break_ok')"
             echo "game profiles in tools.zip: $(unzip -l /tmp/tools.zip | grep -c 'dm/games/[0-9A-F]*/game.tsv')"
             echo '--- the games this APK must carry ---'
-            for t in 010043B013C5C000 010036E00FB20000 0100E65002BB8000 0100183010F12000 01000F1021FB0000; do
+            for t in 010043B013C5C000 010036E00FB20000 0100E65002BB8000 0100183010F12000; do
               n=$(unzip -l /tmp/tools.zip | grep -c "dm/games/$t/")
               echo "$t: $n files in tools.zip"
             done

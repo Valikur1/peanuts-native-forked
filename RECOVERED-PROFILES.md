@@ -85,6 +85,26 @@ already present in v1.2, so dropping it here loses nothing that ships.
 **The fix56 APK remains the only copy of these eight.** It is on Drive as the two split parts
 named above. Do not delete them without deciding whether those games are ever wanted back.
 
+## DRAGON QUEST MONSTERS dropped again (owner, 2026-12-13)
+
+`01000F1021FB0000` was added to `nxGames` and `release-titles.txt` at the owner's instruction
+in `a452d906`, and removed again at the owner's instruction on 2026-12-13: **it builds too
+slowly on the phone to be usable** ("DQ taking too much time on building").
+
+It is not a bug that was left unfixed. The container is password-protected in a way that had
+to be worked through first (`uepak.py`'s `find_toc_key`, `5627a1ea` and `b77f50d5`), and once
+past that its shaders still had to be decoded with the game's own decoder and then translated —
+26,397 of them, the heaviest shader set of any profile here. A build that takes this long is not
+one a player will run, whatever its shaders do afterwards.
+
+The profile directory was deleted (8 files, 4,485,578 B); it was data-only, so the build-kit
+route below can restore it if it is ever wanted back. Its entry in `peanuts/games.tsv`,
+`peanuts/games.json`, `peanuts/release-titles.txt`, `android/app/gradle.properties`' `nxGames`,
+the two README game tables and `build-apk.yml`'s game check went with it.
+
+The Unreal container work stays: it is what makes FINAL FANTASY RESONANCE, Hogwarts Legacy,
+Pikmin 4, Captain Tsubasa 2 and the other IoStore profiles work.
+
 ## The build-kit route
 
 `Kits.java` allows a **data-only** game to be added to an already-built APK with no rebuild
