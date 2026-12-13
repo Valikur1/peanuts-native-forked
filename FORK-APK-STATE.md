@@ -95,3 +95,35 @@ That changes exactly three entries: `assets/kits/index.tsv`, `assets/pack/tools.
 `assets/pack/version.txt`. `classes.dex` is left alone — the game table exists twice and the
 asset copy is the safe one to edit. Useful for adding a profile to a tested build, but it cannot
 carry native changes, so it is not a substitute for a CI build when C code changes.
+
+## Build log
+
+### v1.4 — four games, 2026-12-13
+
+`Peanuts-Forked-v1.4-4games.apk` — 40,512,449 B (38.6 MB), md5 `621ed9fc3eebc435ed5d6002f21713b5`,
+package `dev.nxnative.android.pforked`, certificate
+`E5:5C:E5:41:32:5C:B6:20:94:65:43:42:6E:45:2A:30:22:2C:94:BA:AD:BC:34:4F:6E:DE:58:C9:DB:4B:0C:FC` (the fork key, verified out of the v2 block).
+
+**Made by the repack path, not the full recipe above, and that is worth knowing.** The CI APK
+that should have been the input (run `49069431484`, `package: dev.nxnative.android.peanuts`) could
+not be downloaded: Actions artifacts are served from `blob.core.windows.net`, which the build
+sandbox cannot reach. So the base is `google_drive/peanuts-forked-b12.apk`, an existing fork build
+of v1.2.
+
+That is safe here only because the change is game *data*: the four profiles are already in the repo,
+and `scripts/nx_profile_row.py` was validated by reproducing 8 of b12's own shipped rows byte for
+byte before being used. It is **not** a way to ship the C changes on this branch (deswizzle, #2980,
+#2982) — those are not in this APK.
+
+| | |
+|---|---|
+| base | `peanuts-forked-b12.apk` (v1.2, 202 games) |
+| added | JUMP FORCE, Great Ace Attorney, Stardew Valley, NEO — 4 rows, 28 tools.zip files |
+| games now | 206 in `assets/kits/index.tsv` |
+| changed entries | exactly 3: `assets/kits/index.tsv`, `assets/pack/tools.zip`, `assets/pack/version.txt` |
+| alignment | 0 misaligned stored entries (4096 for `.so`, 4 for the rest) |
+| 11 files already in b12's tools.zip | byte-identical to ours, so "original kept" lost nothing |
+
+**Pending.** This APK does not contain the branch's native work. Shipping that needs the CI APK
+itself, which needs either a host that can reach `blob.core.windows.net`, or the artifact moved to
+a reachable place (the owner's Drive) after the run.
