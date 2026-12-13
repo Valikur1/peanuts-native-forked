@@ -355,6 +355,9 @@ jobs:
         env:
           FORK_KEY: ${{ secrets.FORK_KEY }}
         run: |
+          # tee, so a failure can be read back from the artifact below without the job log (the
+          # log download is not reachable from every client; the artifact is).
+          exec > >(tee -a "$RUNNER_TEMP/fork.log") 2>&1
           set -uo pipefail
           if [ -z "${FORK_KEY:-}" ]; then
             echo "::warning::FORK_KEY is not set: the fork APK was not made, only the upstream one."
@@ -404,5 +407,16 @@ jobs:
         with:
           name: native-libs
           path: android/app/build/**/*.so
+          if-no-files-found: warn
+          retention-days: 14
+
+      # The fork-APK step's own output, whatever happened. A failing run's log is the one thing
+      # needed to fix it, and it is otherwise only in the job log.
+      - name: Upload the fork-APK step's log
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: fork-log
+          path: ${{ runner.temp }}/fork.log
           if-no-files-found: warn
           retention-days: 14
