@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write   # PEANUTS: a failing check comments on its commit (blob.core.windows.net is out of a build agent's reach; build-apk.yml does the same)
 
 concurrency:
   group: peanuts-${{ github.event.pull_request.number || github.ref }}
