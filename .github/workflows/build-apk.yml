@@ -345,38 +345,45 @@ jobs:
       # package id (package_second_app.py, byte patch) and re-signs with the fork key
       # (fix_dex_and_sign.py, v2), which is what makes it install over an existing fork build.
       #
-      # The key is a repository secret: FORK_KEY (PEM, the private key) and FORK_CERT (PEM). Both are
-      # google_drive/key/peanuts-forked.key and .crt, whose certificate is
-      # E5:5C:E5:41:32:5C:B6:20:94:65:43:42:6E:45:2A:30:22:2C:94:BA:AD:BC:34:4F:6E:DE:58:C9:DB:4B:0C:FC.
-      # Without them the fork APK is not made and this step says so: an unsigned or debug-signed APK
-      # under the fork's package would be a worse thing to hand a player than no APK.
+      # One repository secret, FORK_KEY: the PEM private key (google_drive/key/peanuts-forked.key).
+      # Its certificate is not a secret -- it ships inside every APK it signs -- so it is checked in at
+      # peanuts/fork-signing/peanuts-forked.crt instead of being another thing to configure.
+      # Without FORK_KEY the fork APK is not made and this step says so: an unsigned or debug-signed
+      # APK under the fork's package would be a worse thing to hand a player than no APK.
       - name: Make the installable fork APK
         if: success()
         env:
           FORK_KEY: ${{ secrets.FORK_KEY }}
-          FORK_CERT: ${{ secrets.FORK_CERT }}
         run: |
           set -uo pipefail
-          if [ -z "${FORK_KEY:-}" ] || [ -z "${FORK_CERT:-}" ]; then
-            echo "::warning::FORK_KEY/FORK_CERT are not set: the fork APK was not made, only the upstream one."
-            echo "Add them (google_drive/key/peanuts-forked.key and .crt) to make this run produce the installable fork APK."
+          if [ -z "${FORK_KEY:-}" ]; then
+            echo "::warning::FORK_KEY is not set: the fork APK was not made, only the upstream one."
+            echo "Add FORK_KEY (the PEM private key, google_drive/key/peanuts-forked.key) to make this run produce it."
             exit 0
           fi
           KEYDIR="$RUNNER_TEMP/forkkey"
           mkdir -p "$KEYDIR"
-          printf '%s\n' "$FORK_KEY"  > "$KEYDIR/peanuts-forked.key"
-          printf '%s\n' "$FORK_CERT" > "$KEYDIR/peanuts-forked.crt"
-          # the signer must be the fork's key, not a newly generated one: say so before signing
-          python3 - "$KEYDIR/peanuts-forked.crt" <<'PYC'
+          printf '%s\n' "$FORK_KEY" > "$KEYDIR/peanuts-forked.key"
+          cp peanuts/fork-signing/peanuts-forked.crt "$KEYDIR/peanuts-forked.crt"
+          # The signer must be the fork's key, and the secret must be that key. fix_dex_and_sign.py
+          # writes a new key when one is missing, so this compares the secret's own public key with the
+          # certificate in the repository and refuses anything else: an APK signed by a key the
+          # installed app does not have cannot replace it, which is the whole point of the step.
+          python3 - "$KEYDIR/peanuts-forked.key" peanuts/fork-signing/peanuts-forked.crt <<'PYC'
           import sys
           from cryptography import x509
-          from cryptography.hazmat.primitives import hashes
-          c = x509.load_pem_x509_certificate(open(sys.argv[1], 'rb').read())
-          fp = c.fingerprint(hashes.SHA256()).hex().upper()
-          want = 'E55CE541325CB620946543426E452A30222C94BAADBC344F6EDE58C9DB4B0CFC'
-          print('  fork key: %s' % fp)
-          if fp != want:
-              raise SystemExit('FORK_CERT is not the fork key (%s): refusing to sign' % fp)
+          from cryptography.hazmat.primitives import hashes, serialization
+          key = serialization.load_pem_private_key(open(sys.argv[1], 'rb').read(), None)
+          cert = x509.load_pem_x509_certificate(open(sys.argv[2], 'rb').read())
+          mine = key.public_key().public_bytes(
+              serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+          theirs = cert.public_key().public_bytes(
+              serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+          fp = cert.fingerprint(hashes.SHA256()).hex().upper()
+          print('  fork key : %s' % fp)
+          print('  secret   : %s' % ('matches the certificate' if mine == theirs else 'DOES NOT MATCH'))
+          if mine != theirs:
+              raise SystemExit('FORK_KEY is not the private key of %s: refusing to sign' % fp)
           PYC
           SRC=$(find android/app/build/outputs/apk -name '*.apk' | head -1)
           [ -n "$SRC" ] || { echo "no APK to package"; exit 1; }
