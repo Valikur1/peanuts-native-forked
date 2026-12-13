@@ -9,20 +9,18 @@ check run.
 
 ## Identity
 
-Two APKs were built from `a452d906`, and they differ **only** by md5 — same size, same
-`tools.zip`, same `classes.dex` (the native `jniLibs` swap is byte-for-byte size-neutral here,
-which is worth knowing before trusting a size as an identity):
-
-| | the one to install | the other |
-|---|---|---|
-| workflow run | **`49043191441`** (`workflow_dispatch`) | `49042211918` (push) |
-| engine | **`native`** | `fake` (simulated packer) |
-| md5 | **`1b8e9b0d1023a72bd65e5f171fe8c6c8`** | `f2b1b4f1ce60e1fce68d1d859451a6f6` |
-
-Both:
+Two APKs were built from `a452d906`. **Both carry the native packer** — an earlier version of
+this note said the push run's was the simulated engine, and that was wrong: `pack_engine`
+falls back to `native` on a push, and every APK of both runs ships the same nine native
+libraries (the artifacts differ by one byte in size, which no engine swap could do). They are interchangeable; if in doubt check
+`unzip -l <apk> 'lib/arm64-v8a/*'` for `libdmsh_xlate.so`, `libpython3.14.so`, `libnxpack.so`,
+`libdmsh_spvn.so`, `libdmsh_rwspin.so`, `libunoodle.so`, `libzbicdec.so`, `libcra.so`,
+`libSPIRV-Tools-shared.so`.
 
 | | |
 |---|---|
+| runs | `49042211918` (push), `49043191441` (workflow_dispatch) |
+| md5 | `f2b1b4f1ce60e1fce68d1d859451a6f6` / `1b8e9b0d1023a72bd65e5f171fe8c6c8` |
 | commit built | `a452d906` (this branch) |
 | file in the artifact | `android/app/build/outputs/apk/debug/nxnative-debug.apk` |
 | size | 138,465,043 B (132 MB) |
@@ -64,5 +62,6 @@ Does **not** prove:
 
 ## How to get the APK
 
-From the run page: Actions → `build-apk` → run `49043191441` → **Artifacts** → `peanuts-apk`,
-then confirm `md5sum` is `1b8e9b0d1023a72bd65e5f171fe8c6c8`.
+From the run page: Actions → `build-apk` → run `49043191441` (or `49042211918`) → **Artifacts**
+→ `peanuts-apk`. Both are native-engine APKs of commit `a452d906`; `md5sum` is
+`1b8e9b0d1023a72bd65e5f171fe8c6c8` or `f2b1b4f1ce60e1fce68d1d859451a6f6`.
