@@ -379,6 +379,8 @@ jobs:
           echo "  FORK_KEY: $(printf '%s' "$FORK_KEY" | wc -c) bytes, $(printf '%s' "$FORK_KEY" | wc -l) newlines"
           echo "  starts  : $(printf '%s' "$FORK_KEY" | head -c 40 | tr -d '\n')"
           echo "  ends    : $(printf '%s' "$FORK_KEY" | tail -c 40 | tr -d '\n')"
+          echo "  bytes[64:112] hex: $(printf '%s' "$FORK_KEY" | od -An -tx1 -j64 -N48 | tr -d '\n')"
+          echo "  lines with anything outside base64+markers: $(printf '%s' "$FORK_KEY" | grep -c '[^A-Za-z0-9+/=—-]' || true)"
           case "$FORK_KEY" in
             *"-----BEGIN"*) echo "  form    : PEM" ;;
             *) echo "  form    : not PEM (expected base64 PKCS#12)" ;;
@@ -399,7 +401,9 @@ jobs:
           # whole difficulty here has been finding out WHICH way a paste of the key was wrong.
           if ! keyout=$(python3 scripts/check_fork_key.py "$KEYDIR/peanuts-forked.key" peanuts/fork-signing/peanuts-forked.crt 2>&1); then
             echo "$keyout"
-            why=$(printf '%s' "$keyout" | tr '\n' ' ' | cut -c1-400)
+            # The tail, not the head: a traceback's last line names the exception, which is the
+            # one thing a 400-character annotation has to keep.
+            why=$(printf '%s' "$keyout" | tr '\n' ' ' | sed 's/  */ /g' | rev | cut -c1-380 | rev)
             echo "::error::the key check failed: $why"
             exit 1
           fi
