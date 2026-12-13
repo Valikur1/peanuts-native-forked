@@ -213,3 +213,59 @@ are **not** this branch.
 The profile schema is identical between dev2 and this branch (`gen_runtime_profile.py` is
 unchanged since the common base `8d8214e74`), so a dev2-built host does accept this branch's
 shipped `profile.bin` data — a lib swap is possible without a schema rebuild.
+
+### b23 — the first fork build with the native work, 2026-12-13
+
+`Peanuts-Forked-b23.apk` — 138,265,041 B, md5 `23548f00948c2628d8c9bbc91be150a4`, 762 entries.
+Drive, split into three parts (the upload limit is 100 MB):
+
+| part | file | size | md5 |
+|---|---|---|---|
+| 1 | `peanuts-forked-b23.apk.001` (`1xWFDOq9TtqaamXbxBkD9_QEMmeL_vSen`) | 50,000,000 | `0d6ef2c614439ca88b0dd6d5f73cf194` |
+| 2 | `peanuts-forked-b23.apk.002` (`18_0x5M1my9jyA1uYZHh4K4spm6vXv3xt`) | 50,000,000 | `ab814c0bed2c0d17ac90625955beb3d0` |
+| 3 | `peanuts-forked-b23.apk.003` (`1UQNoUqYp5yS4vu0C6hU5Hm3dZP-4gHlV`) | 38,265,041 | `e119ea3fe659c20f4b5ffbdb03366fcd` |
+
+`cat .001 .002 .003 > Peanuts-Forked-b23.apk` gives the APK: md5
+`23548f00948c2628d8c9bbc91be150a4`, 138,265,041 B.
+
+**This is the build the whole exercise was for.** Unlike v1.4b and b22, it is a build from
+source (`7a2af361c`, CI run `49073244438`) that was then repackaged and signed — not a repack of
+an older APK. The chain:
+
+```
+CI APK            138,432,498 B  md5 c91533cfe7efd9a237500e13cc8b464a  package ...peanuts
+package_second_app          -> /tmp/pforked-b23.apk
+apk_align                   -> 41 stored entries aligned to 4
+fix_dex_and_sign            -> Peanuts-Forked-b23.apk  138,265,041 B
+```
+
+Exactly three entries differ from the CI APK — `AndroidManifest.xml`, `classes7.dex`,
+`resources.arsc`. All 17 `lib/` entries are byte-identical to it.
+
+| | |
+|---|---|
+| package | `dev.nxnative.android.pforked` (12 occurrences in the manifest, 0 of the old) |
+| label | `Peanuts Forked dev` (string[14] of `resources.arsc`, from `Peanuts Native dev`) |
+| certificate | `E5:5C:E5:41…0C:FC`, RSA verified out of the v2 block |
+| stamp | `ec32cb2905f9cf4d`, recomputed from its own `python.zip` + `tools.zip` — MATCH |
+| games | 202 profiles, including all four (JUMP FORCE 11 files, GAA 8, Stardew 8, NEO 12) |
+| DQ `01000F1021FB0000` | still dropped |
+| `libnxhost.so` | 14,996,704 B, sha256 `4657f0082e612ba2` — **unique to this build** |
+
+`libnxhost.so` is neither b21's (8,810,808 B, `2587f41a…`) nor the `native-libs-dev2` one
+(15,034,120 B, `b741f678…`). Its `.rodata` carries **`DM_VK_B2T_VOLUME`** (#2982) and does **not**
+carry `DM_VK_IMG_GPU_ONCE` (dev2-only, #2884, not taken). The deswizzle band walk is in by
+construction: `0cfbb9a35` is an ancestor of the CI commit and `NVN_BAND_MIN_BYTES` is 512 KiB in
+the tree that built it.
+
+### `package_second_app.py` needed two fixes for a multidex CI build
+
+Both found on b23; the script had only ever seen v1.2's single-dex APK.
+
+- **It looked for the package string only in `classes.dex`.** A CI build ships 13 dex files and
+  `BuildConfig.APPLICATION_ID` landed in **`classes7.dex`**. It now treats
+  `classes.dex`, `classes2.dex` … `classesN.dex` alike and fails if the string is in none of them.
+- **It matched the label as `Peanuts Native`.** A CI build is `Peanuts Native dev` (the debug key
+  is not the release key). It now matches on the `Peanuts Native` prefix and keeps any suffix:
+  `Peanuts Native dev` -> `Peanuts Forked dev`, which is the same 19 bytes, so it stays a byte
+  patch and not a resource rebuild.

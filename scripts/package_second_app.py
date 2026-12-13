@@ -30,22 +30,30 @@ assert len(NEW) == len(OLD)
 assert len(LABEL_NEW) == len(LABEL_OLD)
 
 
-def retarget_blob(d, label):
+def retarget_blob(d, label, required=True):
     """Replace every OLD with NEW. Both are the same length, so nothing moves and no padding is
     touched -- the string pool offsets, chunk sizes and every downstream offset stay valid.
-    AndroidManifest.xml keeps its pool UTF-16, classes.dex and resources.arsc UTF-8: do both."""
+    AndroidManifest.xml keeps its pool UTF-16, the dex files and resources.arsc UTF-8: do both.
+
+    required=False: the caller tolerates the string being absent (a multidex build puts it in
+    whichever dex the class landed in, not necessarily classes.dex)."""
     n = 0
     for enc in ('utf-8', 'utf-16-le'):
         a, b = OLD.decode().encode(enc), NEW.decode().encode(enc)
         n += d.count(a)
         d = d.replace(a, b)
-    if not n:
+    if not n and required:
         raise SystemExit(f'{label}: {OLD.decode()} not found in either encoding')
     return d, n
 
 
 def patch_arsc_label(d):
-    """string[322] of the value pool: 'Peanuts Native' -> 'Peanuts Forked'."""
+    """The app_name string of the value pool: 'Peanuts Native' -> 'Peanuts Forked'.
+
+    A CI build is called 'Peanuts Native dev' (the debug key is not the release key), one char
+    longer, so the replacement is matched to the old string's length rather than assumed:
+    'Peanuts Native dev' -> 'Peanuts Forked dev.'  Both are 19. Keeping the length identical is
+    what lets this be a byte patch instead of a resource rebuild."""
     p, hs = 0x0C, 28
     scount, _, _, sstart, _ = struct.unpack_from('<IIIII', d, p + 8)
     offs = struct.unpack_from(f'<{scount}I', d, p + hs)
@@ -60,26 +68,43 @@ def patch_arsc_label(d):
         if nb & 0x80:
             nb = ((nb & 0x7F) << 8) | d[q]
             q += 1
-        if d[q:q + nb].decode('utf-8', 'replace') == LABEL_OLD:
-            enc = LABEL_NEW.encode('utf-8')
-            assert len(enc) == nb and n16 == len(LABEL_NEW), (len(enc), nb, n16)
-            d[q:q + nb] = enc
-            return bytes(d), i
-    raise SystemExit('app_name string not found in resources.arsc')
+        cur = d[q:q + nb].decode('utf-8', 'replace')
+        if not cur.startswith(LABEL_OLD):
+            continue
+        new = LABEL_NEW + cur[len(LABEL_OLD):]        # keeps any ' dev' suffix
+        enc = new.encode('utf-8')
+        assert len(enc) == nb, (cur, new, len(enc), nb)
+        assert n16 == len(new), (cur, new, n16, len(new))
+        d[q:q + nb] = enc
+        return bytes(d), i
+    raise SystemExit(f'app_name string not found in resources.arsc (looked for {LABEL_OLD!r})')
+
+
+def is_dex(name):
+    """classes.dex, classes2.dex ... classes13.dex: a multidex build spreads its classes over
+    several, and BuildConfig.APPLICATION_ID may be in any of them."""
+    if name == 'classes.dex':
+        return True
+    if not (name.startswith('classes') and name.endswith('.dex')):
+        return False
+    return name[len('classes'):-len('.dex')].isdigit()
 
 
 def main(src, dst):
     zin = zipfile.ZipFile(src)
     out = zipfile.ZipFile(dst, 'w', zipfile.ZIP_DEFLATED)
     patched = {}
+    dex_total = 0
     for i in zin.infolist():
         data = zin.read(i.filename)
         if i.filename == 'AndroidManifest.xml':
             data, n = retarget_blob(data, 'AndroidManifest.xml')
             print(f'  AndroidManifest.xml: {n} occurrence(s) retargeted')
-        elif i.filename == 'classes.dex':
-            data, n = retarget_blob(data, 'classes.dex')
-            print(f'  classes.dex        : {n} occurrence(s) retargeted')
+        elif is_dex(i.filename):
+            data, n = retarget_blob(data, i.filename, required=False)
+            if n:
+                dex_total += n
+                print(f'  {i.filename:19s}: {n} occurrence(s) retargeted')
         elif i.filename == 'resources.arsc':
             data, n = retarget_blob(data, 'resources.arsc')
             data, idx = patch_arsc_label(data)
@@ -92,6 +117,9 @@ def main(src, dst):
         out.writestr(zi, data)
         patched[i.filename] = data
     out.close()
+    print(f'  dex total          : {dex_total} occurrence(s) across the dex files')
+    if not dex_total:
+        raise SystemExit(f'{OLD.decode()} was in no dex file: BuildConfig.APPLICATION_ID not retargeted')
     print(f'wrote {dst}')
 
 
