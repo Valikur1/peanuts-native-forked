@@ -109,8 +109,12 @@ def is_dex(name):
 
 def main(src, dst):
     zin = zipfile.ZipFile(src)
-    out = zipfile.ZipFile(dst, 'w', zipfile.ZIP_DEFLATED)
-    patched = {}
+    # Everything is read and patched BEFORE anything is written. AndroidManifest.xml is not the
+    # first entry in an AGP archive (it sat 451st in a 762-entry build), so patching as the loop
+    # went left a partial file behind when a patch failed: a 450-entry APK with no manifest at
+    # all, which is not a valid APK and looked like a finished one. Nothing is written now until
+    # every entry has been read and patched, so a failure leaves no file to mistake for a build.
+    entries = []
     dex_total = 0
     for i in zin.infolist():
         data = zin.read(i.filename)
@@ -126,18 +130,20 @@ def main(src, dst):
             data, n = retarget_blob(data, 'resources.arsc')
             data, idx = patch_arsc_label(data)
             print(f'  resources.arsc     : {n} occurrence(s) retargeted, label string[{idx}] patched')
-        zi = zipfile.ZipInfo(i.filename, date_time=i.date_time)
-        zi.compress_type = i.compress_type
-        zi.external_attr = i.external_attr
-        zi.internal_attr = i.internal_attr
-        zi.create_system = i.create_system
-        out.writestr(zi, data)
-        patched[i.filename] = data
-    out.close()
+        entries.append((i, data))
     print(f'  dex total          : {dex_total} occurrence(s) across the dex files')
     if not dex_total:
         raise SystemExit(f'{OLD.decode()} was in no dex file: BuildConfig.APPLICATION_ID not retargeted')
-    print(f'wrote {dst}')
+    assert len(entries) == len(zin.infolist()), 'an entry was lost while reading'
+    with zipfile.ZipFile(dst, 'w', zipfile.ZIP_DEFLATED) as out:
+        for i, data in entries:
+            zi = zipfile.ZipInfo(i.filename, date_time=i.date_time)
+            zi.compress_type = i.compress_type
+            zi.external_attr = i.external_attr
+            zi.internal_attr = i.internal_attr
+            zi.create_system = i.create_system
+            out.writestr(zi, data)
+    print(f'wrote {dst} ({len(entries)} entries)')
 
 
 if __name__ == '__main__':

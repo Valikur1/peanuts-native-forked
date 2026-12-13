@@ -376,7 +376,13 @@ jobs:
           [ -n "$SRC" ] || { echo "no APK to package"; exit 1; }
           OUT="$GITHUB_WORKSPACE/Peanuts-Forked-$(cat FORKED-VERSION).apk"
           python3 scripts/package_second_app.py "$SRC" "$RUNNER_TEMP/forked.apk"
-          python3 scripts/fix_dex_and_sign.py "$RUNNER_TEMP/forked.apk" "$OUT" "$KEYDIR"
+          # 16 KB pages: Android 15+ loads a STORED .so only when its data starts on a 4096-byte
+          # boundary, and fix_dex_and_sign.py's own verification fails the build when one does not
+          # (17 libraries did, on the first run of this step). The gradle build does not zip-align
+          # for us, so this is the zipalign pass. It rewrites the archive, so it must come before
+          # the signature: signing an APK and then moving its bytes invalidates the v2 block.
+          python3 scripts/apk_align.py "$RUNNER_TEMP/forked.apk" "$RUNNER_TEMP/aligned.apk" 4096
+          python3 scripts/fix_dex_and_sign.py "$RUNNER_TEMP/aligned.apk" "$OUT" "$KEYDIR"
           echo "  fork APK: $OUT ($(stat -c%s "$OUT") bytes)"
           sha256sum "$OUT"
 
