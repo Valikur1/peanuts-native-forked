@@ -68,11 +68,23 @@ def build_tools(src, ids):
     return out.getvalue(), added
 
 
-def restamp(version: str, index: str, tools: bytes):
-    """A cache key over what the launcher reads, in the shape assets/pack/version.txt has."""
+def restamp(python_zip: bytes, tools: bytes):
+    """assets/pack/version.txt, computed as android/app/build.gradle's nxPackAssets does it.
+
+    The launcher unpacks the packer under this stamp and reuses an existing folder, so the value
+    must be the one the phone will compute -- not merely a key that changes. nxPackAssets hashes
+    the NAME and then the bytes of python.zip and of tools.zip, in that order:
+
+        md.update(n.bytes); md.update(f.bytes)     for n in ['python.zip', 'tools.zip']
+
+    PEANUTS: this used to hash index.tsv and tools.zip, which is a different formula: a repacked
+    APK then carried a stamp that could never match the files beside it, and the phone kept the
+    unpack of an older archive (BUILD-21.md, defect 2).
+    """
     h = hashlib.sha256()
-    h.update(index.encode())
-    h.update(tools)
+    for n, data in (('python.zip', python_zip), ('tools.zip', tools)):
+        h.update(n.encode())
+        h.update(data)
     return h.hexdigest()[:16]
 
 
@@ -94,7 +106,7 @@ def main():
           f'(was {zin.getinfo("assets/pack/tools.zip").file_size:,})')
 
     ver_old = zin.read('assets/pack/version.txt').decode('utf-8').strip()
-    ver_new = restamp(ver_old, index_new, tools)
+    ver_new = restamp(zin.read('assets/pack/python.zip'), tools)
     print(f'  version.txt: {ver_old} -> {ver_new}')
 
     # Write to a scratch name, then align, because Python's zipfile does not 4-byte align stored
