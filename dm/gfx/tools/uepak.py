@@ -334,9 +334,11 @@ def toc_opens(key, toc):
 
 
 def toc_code_keys(img, lo, hi):
-    """Candidate keys for a container from one main, in the order find_key tries them: the keys its code stores from two 16-byte literals (code_keys, a few dozen bytes of work), then every
-    32-byte window of its read-only and data segments (a scan of all of main). Only a guide: a container has no pak footer to test a candidate against, so each is checked by toc_opens."""
-    for k in code_keys(img, lo): yield k
+    """Candidate keys for a container from one main, cheap first: the keys its code stores from two 16-byte literals (code_keys, a few dozen bytes of work), then every 32-byte window of its
+    read-only and data segments. A generator, so a key found early costs no scan of the whole main: a container the pak beside it opens never reads main at all, and one that needs a code key
+    never walks every window (DRAGON QUEST MONSTERS: The Withered World's 4.9 MB main cost minutes on the phone before the order was kept). The same candidates find_key tries, without its
+    pak-footer test (a container has none): each is checked by toc_opens instead."""
+    yield from code_keys(img, lo)
     for a in range(lo, hi - 32, 4):
         w = img[a:a + 32]
         if len(set(w)) >= 20: yield w
@@ -357,6 +359,7 @@ def find_toc_key(keys, tocs, log=None):
         beside = t.path[:-len('.utoc')] + '.pak'
         cands = []
         if os.path.exists(beside):
+            if log: log(f'{os.path.basename(t.path)}: opening it with the key of the pak beside it')
             try:
                 k = keys(beside)
                 if k: cands.append(k)
@@ -365,13 +368,12 @@ def find_toc_key(keys, tocs, log=None):
         cands += [k for k in found if k not in cands]
         key, how = next(((k, 'the pak beside it') for k in cands if toc_opens(k, t)), (None, ''))
         if not key:
+            if log: log(f'{os.path.basename(t.path)}: no key yet; looking in main (a few minutes for a large one)')
             for m in keys.mains:
                 if m not in keys.imgs: keys.imgs[m] = nso_image(m)
                 img, lo, hi = keys.imgs[m]
-                for cand in toc_code_keys(img, lo, hi):
-                    if cand in cands: continue
-                    if toc_opens(cand, t): key, how = cand, 'main'; break
-                if key: break
+                key = next((cand for cand in toc_code_keys(img, lo, hi) if cand not in cands and toc_opens(cand, t)), None)
+                if key: how = 'main'; break
         out[t.path] = key
         if key and key not in found: found.append(key)
         if log:
