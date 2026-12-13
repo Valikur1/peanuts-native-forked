@@ -64,8 +64,19 @@ def load_key(raw, path):
         dropped = sorted({ch for ch in body if ch not in keep and not ch.isspace()})
         if dropped:
             print('  dropped from the PEM body: %r' % ''.join(dropped)[:60])
-        for candidate in (clean, clean + '=' * (-len(clean) % 4)):
-            blob = base64.b64decode(candidate)
+        # Padding is put back before decoding, and each attempt is caught: b64decode RAISES on an
+        # unpadded body rather than returning a short read, so a tuple of candidates loses the
+        # good one the moment the first raises (CI: "binascii.Error: Incorrect padding"). A body
+        # copied out of a window often arrives without its trailing '='.
+        candidates = [clean] + ([clean + '=' * (-len(clean) % 4)] if len(clean) % 4 else [])
+        blob = None
+        for candidate in candidates:
+            try:
+                blob = base64.b64decode(candidate)
+                break
+            except Exception:
+                continue
+        if blob is not None:
             for attempt in ('pkcs8', 'traditional'):
                 try:
                     if attempt == 'pkcs8':
