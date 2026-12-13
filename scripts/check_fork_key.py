@@ -38,27 +38,52 @@ def load_key(raw, path):
 
     Both forms were handed out for this key -- google_drive/key/README.txt says "use
     peanuts-forked.p12", while fix_dex_and_sign.py reads a PEM pair -- so a secret holding
-    either must work, and one holding the wrong this is what the error has to say. Without
-    this, a correctly-pasted p12 fails as "not a PEM private key", which reads like no secret
-    was set at all.
+    either must work.
+
+    The PEM body is rebuilt rather than trusted. A key pasted out of a chat window, a terminal or
+    a README carries whatever surrounded it: a fence, a caption, a stray full stop, CRLF endings,
+    line numbers. The first real attempt failed with "Invalid symbol 46, offset 84" -- a '.'
+    inside the base64 -- and the only useful answer is to take the characters that belong to the
+    key and ignore the rest. base64 has a 64-symbol alphabet, so dropping everything else cannot
+    corrupt a body that is otherwise intact, and the public key is compared with the certificate
+    afterwards, so a body that was damaged rather than decorated is still refused.
     """
     import base64
-    from cryptography.hazmat.primitives.serialization import pkcs12
     import binascii
+    from cryptography.hazmat.primitives.serialization import pkcs12
 
-    text = raw.strip()
-    if b'-----BEGIN' in text:
-        kind = text.split(b'-----')[1].decode('ascii', 'replace')
-        try:
-            return serialization.load_pem_private_key(text, None)
-        except Exception as e:
-            raise SystemExit(f'{path}: a PEM {kind} that does not load ({e})')
+    text = raw.decode('utf-8', 'replace')
+    if '-----BEGIN' in text:
+        begin = text.index('-----BEGIN')
+        header_end = text.index('-----', begin + 11) + 5
+        kind = text[begin + 11:header_end - 5].strip()
+        body_end = text.find('-----END', header_end)
+        body = text[header_end:body_end if body_end != -1 else len(text)]
+        keep = set('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=')
+        clean = ''.join(ch for ch in body if ch in keep)
+        dropped = sorted({ch for ch in body if ch not in keep and not ch.isspace()})
+        if dropped:
+            print('  dropped from the PEM body: %r' % ''.join(dropped)[:60])
+        for candidate in (clean, clean + '=' * (-len(clean) % 4)):
+            blob = base64.b64decode(candidate)
+            for attempt in ('pkcs8', 'traditional'):
+                try:
+                    if attempt == 'pkcs8':
+                        return serialization.load_der_private_key(blob, None)
+                    return serialization.load_pem_private_key(
+                        b'-----BEGIN ' + kind.encode() + b'-----\n'
+                        + base64.encodebytes(blob) + b'-----END ' + kind.encode() + b'-----\n', None)
+                except Exception:
+                    continue
+        raise SystemExit('%s: a PEM %s whose body is not a loadable key even after removing '
+                         'everything that is not base64 (%d base64 characters kept)'
+                         % (path, kind, len(clean)))
     # not PEM: try base64 PKCS#12, which is what a .p12 file base64'd looks like
     try:
-        blob = base64.b64decode(text, validate=True)
+        blob = base64.b64decode(text.strip(), validate=True)
     except (binascii.Error, ValueError):
-        head = text[:40].decode('utf-8', 'replace')
-        raise SystemExit(f'{path}: neither a PEM key nor base64 PKCS#12 (starts {head!r})')
+        head = text.strip()[:40]
+        raise SystemExit('%s: neither a PEM key nor base64 PKCS#12 (starts %r)' % (path, head))
     for password in (P12_PASSWORD, None):
         try:
             key, _cert, _extra = pkcs12.load_key_and_certificates(blob, password)
@@ -66,7 +91,7 @@ def load_key(raw, path):
             continue
         if key is not None:
             return key
-    raise SystemExit(f'{path}: base64 PKCS#12 that does not load with the fork keystore password')
+    raise SystemExit('%s: base64 PKCS#12 that does not load with the fork keystore password' % path)
 
 
 def main(argv):
