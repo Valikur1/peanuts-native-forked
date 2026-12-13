@@ -1,0 +1,97 @@
+# Making a Peanuts Forked APK — the recipe, as it stands
+
+Written 2026-12-13, at the owner's request, after an attempt to hand over a "fork build" that
+was actually a `peanutsdev` CI build. This file is the state of the process so it does not have
+to be rediscovered.
+
+## The two kinds of build, and how to tell them apart
+
+There are two different APKs, and confusing them has already cost a round trip.
+
+| | CI build | Fork build |
+|---|---|---|
+| comes from | `.github/workflows/build-apk.yml` | repacking an already-built APK |
+| package | `dev.nxnative.android.peanutsdev` (`app_id=dev`) or `...peanuts` (empty) | `dev.nxnative.android.pforked` |
+| label | "Peanuts Native" | "Peanuts Forked" |
+| signed with | the CI debug key | `google_drive/key/peanuts-forked.p12` |
+| installs over | only its own package | only its own package, but it is *the* app |
+
+**The CI build is not the fork build.** A `peanutsdev` APK installs beside the real app; it is
+the thing used to test that a change compiles and runs. The fork build is the app the owner
+uses, under `dev.nxnative.android.pforked`, signed with the fork key.
+
+Neither installs over the other. `peanutsdev` and `pforked` are separate packages with separate
+files folders.
+
+## Why CI cannot make the fork build
+
+The workflow builds one APK with `-PnxApp=peanuts`, optionally `-PnxAppId=<word>`. The word
+becomes `dev.nxnative.android.<word>`. It cannot produce `pforked`, because that name is a fork
+concept: it is applied *after* the build by byte-patching an existing APK, together with the
+label "Peanuts Native" → "Peanuts Forked". So the fork build is always a second, local step.
+
+## The recipe
+
+```
+# 1. get the input: a CI APK built with -PnxApp=peanuts (app_id EMPTY)
+gh run download <run-id> -n peanuts-apk          # -> nxnative-debug.apk, package ...peanuts
+
+# 2. repackage under the fork package (byte-length-preserving, no apktool)
+python3 scripts/package_second_app.py <in.apk> pforked.apk
+
+# 3. align every STORED entry (4 bytes; 4096 for .so)
+python3 scripts/apk_align.py pforked.apk pforked-aligned.apk
+
+# 4. strip stale JAR signatures, fix the dex header, sign APK Signature Scheme v2, verify
+PYTHONPATH=<cryptography> python3 scripts/fix_dex_and_sign.py \
+    pforked-aligned.apk Peanuts-Forked-<ver>.apk google_drive/key
+
+# 5. confirm the certificate is ours
+PYTHONPATH=<cryptography> python3 scripts/fix_dex_and_sign.py --verify Peanuts-Forked-<ver>.apk
+#   SHA-256 must be E5:5C:E5:41:32:5C:B6:20:94:65:43:42:6E:45:2A:30
+#                     22:2C:94:BA:AD:BC:34:4F:6E:DE:58:C9:DB:4B:0C:FC
+```
+
+`package_second_app.py` calls `apk_align.py` itself, so step 3 is a belt-and-braces check; if
+step 2 already aligned, step 3 is a no-op.
+
+**No Android SDK is needed.** `fix_dex_and_sign.py` is pure Python plus `cryptography`, written
+because `apksigner` was never reachable from the build sandbox. It implements the v2 block by
+hand, validated once by reproducing `apksigner`'s own content digest byte for byte.
+
+## What breaks, and how it shows
+
+Three separate failure modes have already been hit, all of them in `fix_dex_and_sign.py`'s
+territory. They are recorded in `V1.3-BUILD.md` in detail; the short version:
+
+- **"package invalid"** — a STORED entry not 4-byte aligned. Python's `zipfile` does not align.
+  The v2 signature still verifies, so this is only caught by the installer.
+- **"App not installed as package appears to be invalid"** — a malformed `signed_data`, from a
+  missing inner length prefix (the nesting is `lp(lp(algo || lp(digest)))`, not `lp(algo || lp(digest))`).
+- **"app not installed"** / signature mismatch — signed with a different key than the installed
+  app. Android only updates an app from the same key.
+
+## The key
+
+`google_drive/key/` — `peanuts-forked.p12` (use this one), password `peanutsforked`, alias
+`peanuts-forked`. `peanuts-forked.key` and `.crt` are the PEM sources. **Losing it means every
+installed copy must be uninstalled before a new build can go on.** `fix_dex_and_sign.py`
+regenerates a key if the files are missing from the folder it is pointed at, so always point it
+at that exact folder.
+
+This is a test build's key, not a release key.
+
+## Adding games to an existing fork APK without recompiling
+
+A game profile is data. `V1.3-BUILD.md` added two games to v1.2 with no native code compiled:
+
+```
+python3 scripts/nx_profile_row.py <IDS...> > rows.tsv
+python3 scripts/apk_profile_repack.py <base.apk> repacked.apk rows.tsv
+python3 scripts/fix_dex_and_sign.py repacked.apk signed.apk google_drive/key
+```
+
+That changes exactly three entries: `assets/kits/index.tsv`, `assets/pack/tools.zip` and
+`assets/pack/version.txt`. `classes.dex` is left alone — the game table exists twice and the
+asset copy is the safe one to edit. Useful for adding a profile to a tested build, but it cannot
+carry native changes, so it is not a substitute for a CI build when C code changes.
