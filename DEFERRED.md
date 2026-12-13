@@ -120,3 +120,90 @@ by a hash of the layout.
 Plan, toolchain, pipeline and the parts that need the owner's phone are in
 **`RAIDOU-NOTES.md`**. Not opening an upstream PR; this would be a fork-only
 profile.
+
+## Performance / correctness PRs — seen 2026-12-13, parked by the owner
+
+Read in full, not taken. Logged so a later recon does not re-read them.
+None is a game profile: all four change shared host or replay code, so each
+one lands in every game at once and none can be scoped to a single title.
+
+### #3091 — Turnip leaks a zero-byte block per queue submission
+
+`ZahakJ`, +98/-2, open, **zero reviews**. Scope: **every game on Turnip**
+(Qualcomm's driver is untouched).
+
+Turnip T30 returns a real heap block from `malloc(0)` in `kgsl_queue_submit`
+when there is no u_trace data, and never frees it. The replay submits each
+frame in parts, so one block is kept per `vkQueueSubmit`:
+
+| Game | subs/frame | fps | blocks/min | heap/min |
+|---|---|---|---|---|
+| BotW 1.9.0 | 28.1 | 31-43 | ~52,000-72,000 | 1.7-2.4 MiB |
+| TotK 1.4.3 | 8.3 | ~54 | ~27,000 | 0.9 MiB |
+
+Measured: ~103,000 extra blocks a minute on dev (+3.4 MiB/min); with the fix
+the count stayed at 8 and the live heap was flat. BotW leaks ~100-150 MiB an
+hour.
+
+Fix: the replay creates Turnip's device with host allocation callbacks
+(`vka_devalloc.h`); zero-size requests get one shared static address whose
+free does nothing. Auto-enabled for `driver_id=18` (`[auto] DM_VK_DEV_ALLOC=1`),
+`=0` opts out. The author offers to gate it (`dev`'s epoch is 3, #3016/#3017
+take 4, so it would be 5) if reviewers prefer.
+
+**Why it is the interesting one.** It is the only open PR that plausibly
+relates to the RE5 crash recorded below: a wild-pointer read inside Turnip
+after ~703 s / 42,710 frames at ~7.7 submissions a frame is roughly 330,000
+leaked blocks, in a heap fragmented by ~10,000 short-lived allocations that
+never came back. Not causation, but this is the environment a driver pointer
+bug surfaces in.
+
+**The caveat that keeps it parked:** the author says outright that no long
+session was run — *"Not checked: a BotW / TotK run with this change (fps and
+memory), long sessions, the Qualcomm driver, other Turnip builds, the
+standard multi-game set."* The unit test is strong (LeakSanitizer reports
+999,999 leaks without the fix), but nobody has played for hours on it. Taking
+it means being the long-session tester.
+
+### #3108 — the audio renderer event that stays set
+
+`mintysheep`, +73/-1, open, **zero reviews**.
+
+When a game opens its audio renderer **with effects**, an update that arrives
+before the next render is held until that render finishes (a wait added to
+fix crackle in Fire Emblem: Three Houses). The event is signalled at the end
+of that render, so a sound thread that updates on the event finds it already
+set, updates again at once, and is held again — a self-perpetuating loop of
+~5 ms updates. Kirby's Dream Buffet: 1,759-2,000 of every 2,000 updates over
+1 ms, with the game's `nn::atk2` SoundThread holding a lock the main thread
+blocks on. Stalls of 70-500 ms while the **median frame time stays at 33.3 ms**
+— invisible to an average.
+
+Fix: `h_ars_Update` clears the renderer event when exactly one render finished
+during the wait. `DM_AUDREN_WAIT=0` disables the wait entirely.
+
+Affected games named in the PR: **Fire Emblem: Three Houses** and **Mario Kart
+8 Deluxe** (tested); Tomodachi Life, **Super Mario Bros. Wonder** and **Animal
+Crossing: New Horizons** (not tested). Mario Kart 8 Deluxe and Wonder are both
+in this fork.
+
+Evidence is unusually good — alternating builds, three games, with crackle
+listened for: Kirby 2 of 3 runs looped without it and none with it; Three
+Houses both runs looped from ~10 s without, neither with; Mario Kart both runs
+looped without (2,000 of 2,000 updates), at most 5 with. No crackle returned.
+
+### #3016, #3017 — reporting accuracy only (owner's standing skip)
+
+Both change what the replay *reports*, not what it does; neither moves a frame.
+Skipped deliberately. Kept here because #3017 is a real measurement defect on
+this owner's exact GPU: on the **Adreno 740**, Turnip T30 reports a 33.11 ns
+timestamp period while its timestamps count the 19.2 MHz counter (52.08 ns),
+so **every GPU time the replay logs is understated by ~36 %**. Any GPU-time
+number quoted from a pre-#3017 log on this hardware is low by about a third.
+
+### Related: "TurnipZ" resolved
+
+A driver named in #3108's testing as `TurnipZ v0.5.0 (Mesa git-052b2a04bc)` is
+**`AlexSanz0902/turnip-sd865-z`** — the repo whose Adreno 740 support is
+labelled untested upstream. It is what a Peanuts contributor develops against,
+so "untested for the 740" undersells it.
