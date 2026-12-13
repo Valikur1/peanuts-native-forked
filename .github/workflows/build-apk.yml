@@ -152,7 +152,7 @@ jobs:
           command -v shasum >/dev/null || sudo apt-get install -y -qq libdigest-sha-perl > /dev/null
           # Any failure (the stage, or the stage's own silent no-op) posts the log tail to the
           # commit; see peanuts/scripts/ci-report.sh for why that is the channel.
-          trap 'rc=$?; [ "$rc" -eq 0 ] || peanuts/scripts/ci-report.sh "build-apk: stage step failed (exit $rc)" "$RUNNER_TEMP/stage.log"' EXIT
+          trap 'rc=$?; [ "$rc" -eq 0 ] || "$GITHUB_WORKSPACE/peanuts/scripts/ci-report.sh" "build-apk: stage step failed (exit $rc)" "$RUNNER_TEMP/stage.log"' EXIT
           # android/ondevice/build.sh takes a WORK DIR and makes <work dir>/stage inside it
           # (build.gradle: '-PnxPackStage=<android/ondevice/build.sh work dir>/stage'), so the
           # stage is $RUNNER_TEMP/nxpack/stage. Naming the work dir "stage" put the libraries
@@ -169,7 +169,7 @@ jobs:
           S="$RUNNER_TEMP/nxpack/stage"
           CHECK="$RUNNER_TEMP/check.log"
           : > "$CHECK"
-          trap 'rc=$?; [ "$rc" -eq 0 ] || peanuts/scripts/ci-report.sh "build-apk: stage check failed (exit $rc)" "$RUNNER_TEMP/stage.log" "$CHECK"' EXIT
+          trap 'rc=$?; [ "$rc" -eq 0 ] || "$GITHUB_WORKSPACE/peanuts/scripts/ci-report.sh" "build-apk: stage check failed (exit $rc)" "$RUNNER_TEMP/stage.log" "$CHECK"' EXIT
           # build.gradle's own 'need' list, verbatim: nine libraries, then the Python home's
           # os.py, lz4.frame (HAL's .cmp containers) and shader_split.py's _nxyaz0.
           libs='libpython3.14.so libnxpack.so libzbicdec.so libcra.so libdmsh_xlate.so libSPIRV-Tools-shared.so libdmsh_spvn.so libdmsh_rwspin.so libunoodle.so'
@@ -187,7 +187,7 @@ jobs:
           [ "${PIPESTATUS[0]}" -eq 0 ] || exit 1
           # A success note too: it proves the commit-comment channel works, and it carries the
           # stage's size and the translator's digest for the record.
-          peanuts/scripts/ci-report.sh "build-apk: the on-device packer stage is ready ($(du -sh "$S/python" | cut -f1) python home)" "$CHECK"
+          "$GITHUB_WORKSPACE/peanuts/scripts/ci-report.sh" "build-apk: the on-device packer stage is ready ($(du -sh "$S/python" | cut -f1) python home)" "$CHECK"
 
       - name: Show the disk before the build
         run: df -h "$RUNNER_TEMP" .
@@ -211,7 +211,8 @@ jobs:
           # The trap goes on before anything can fail: with `set -e` first, a failing gradle
           # exits the shell without ever reaching it (run 49039754327's Build failed with no
           # comment at all, for exactly that reason).
-          trap 'rc=$?; [ "$rc" -eq 0 ] || peanuts/scripts/ci-report.sh "build-apk: gradle failed (exit $rc)" "$RUNNER_TEMP/build.log"' EXIT
+          # ${GITHUB_WORKSPACE}: this step runs in android/app, so a repo-relative path would not be found
+          trap 'rc=$?; [ "$rc" -eq 0 ] || "$GITHUB_WORKSPACE/peanuts/scripts/ci-report.sh" "build-apk: gradle failed (exit $rc)" "$RUNNER_TEMP/build.log"' EXIT
           # PEANUTS: on a push this workflow builds every title (gradle.properties' nxGames, all
           # 201 games this fork ships) with the generic host; a workflow_dispatch can still ask
           # for one game. The old default was 'one', which silently made every push build an APK
@@ -234,7 +235,12 @@ jobs:
           # dev.nxnative.android.peanuts was signed with another key (every build shipped before
           # 2026-12-12 was: the sandbox lost the first key). -PnxAppId moves this build to
           # dev.nxnative.android.<APP_ID>, its own package and files folder, so it installs beside it.
-          if [ -n "${APP_ID:-}" ]; then ARGS+=("-PnxAppId=$APP_ID"); fi
+          if [ -n "${APP_ID:-}" ]; then
+            # a Gradle variant is build type + flavour, and 'dev' beside 'debug' clashes ("variant 'dev' ... has a name that is reserved").
+            # The word only has to be legal in an applicationId, so "dev" becomes "peanutsdev" ("Peanuts Native dev", dev.nxnative.android.peanutsdev).
+            if [ "$APP_ID" = "dev" ] || [ "$APP_ID" = "debug" ] || [ "$APP_ID" = "main" ]; then APP_ID="peanuts$APP_ID"; fi
+            ARGS+=("-PnxAppId=$APP_ID")
+          fi
           if [ "$MODE" = "one" ]; then
             ARGS+=("-PnxGames=$TITLE_ID")
             ARGS+=("-PnxVersion=${APP_VERSION:-0.2.1-dev}")   # a one-game bring-up build: never the version the update check looks for
@@ -258,7 +264,8 @@ jobs:
             ARGS+=("-PnxPackStage=$RUNNER_TEMP/nxpack/stage")
           fi
           echo "gradlew ${ARGS[*]} assembleDebug"
-          ./gradlew "${ARGS[@]}" assembleDebug --stacktrace --no-daemon 2>&1 | tee "$RUNNER_TEMP/build.log"
+          { echo "build-apk: gradlew ${ARGS[*]} assembleDebug"; } | tee "$RUNNER_TEMP/build.log"
+          ./gradlew "${ARGS[@]}" assembleDebug --stacktrace --no-daemon 2>&1 | tee -a "$RUNNER_TEMP/build.log"
           exit "${PIPESTATUS[0]}"
 
       # The proof this workflow exists for: did the NDK produce .so files at all?
@@ -282,7 +289,7 @@ jobs:
         if: success()
         run: |
           set -uo pipefail
-          trap 'rc=$?; [ "$rc" -eq 0 ] || peanuts/scripts/ci-report.sh "build-apk: the APK check failed (exit $rc)" "$RUNNER_TEMP/apk.log"' EXIT
+          trap 'rc=$?; [ "$rc" -eq 0 ] || "$GITHUB_WORKSPACE/peanuts/scripts/ci-report.sh" "build-apk: the APK check failed (exit $rc)" "$RUNNER_TEMP/apk.log"' EXIT
           LOG="$RUNNER_TEMP/apk.log"
           APK=$(ls android/app/build/outputs/apk/**/*.apk 2>/dev/null | head -1)
           [ -n "$APK" ] || { echo "no APK was made"; exit 1; }
@@ -326,7 +333,7 @@ jobs:
           [ "$(sed -n 's/^uepak.py break_ok: //p' "$LOG")" -gt 0 ] || { echo "the APK's uepak.py has no break_ok: not the DQ fix"; exit 1; }
           # the importer: a -PnxApp=peanuts build has it; the bare test app does not and cannot take keys or a firmware
           [ "$(sed -n 's/^libnximport.so: //p' "$LOG")" -ge 1 ] || { echo "the APK has no libnximport.so: not built as the Peanuts app (-PnxApp=peanuts), so keys and firmware cannot be added on it"; exit 1; }
-          peanuts/scripts/ci-report.sh "build-apk: the APK is built" "$LOG"
+          "$GITHUB_WORKSPACE/peanuts/scripts/ci-report.sh" "build-apk: the APK is built" "$LOG"
 
       - name: Upload APK
         if: success()
