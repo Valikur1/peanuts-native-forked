@@ -394,7 +394,16 @@ jobs:
           # No heredoc here: bash wants its closing word at the start of a line, and a step's
           # indentation puts it inside the script, so the heredoc swallowed the rest of the step.
           stage key
-          python3 scripts/check_fork_key.py "$KEYDIR/peanuts-forked.key" peanuts/fork-signing/peanuts-forked.crt || { echo "::error::the key check failed"; exit 1; }
+          # The reason goes into the annotation, not only into the step's output: the annotations are
+          # readable from the run summary (and from a client that cannot fetch the job log), and the
+          # whole difficulty here has been finding out WHICH way a paste of the key was wrong.
+          if ! keyout=$(python3 scripts/check_fork_key.py "$KEYDIR/peanuts-forked.key" peanuts/fork-signing/peanuts-forked.crt 2>&1); then
+            echo "$keyout"
+            why=$(printf '%s' "$keyout" | tr '\n' ' ' | cut -c1-400)
+            echo "::error::the key check failed: $why"
+            exit 1
+          fi
+          echo "$keyout"
           SRC=$(find android/app/build/outputs/apk -name '*.apk' | head -1)
           [ -n "$SRC" ] || { echo "::error::no APK to package"; exit 1; }
           echo "source: $SRC ($(stat -c%s "$SRC") bytes)" 
