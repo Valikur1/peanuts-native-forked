@@ -365,26 +365,13 @@ jobs:
           mkdir -p "$KEYDIR"
           printf '%s\n' "$FORK_KEY" > "$KEYDIR/peanuts-forked.key"
           cp peanuts/fork-signing/peanuts-forked.crt "$KEYDIR/peanuts-forked.crt"
-          # The signer must be the fork's key, and the secret must be that key. fix_dex_and_sign.py
-          # writes a new key when one is missing, so this compares the secret's own public key with the
-          # certificate in the repository and refuses anything else: an APK signed by a key the
-          # installed app does not have cannot replace it, which is the whole point of the step.
-          python3 - "$KEYDIR/peanuts-forked.key" peanuts/fork-signing/peanuts-forked.crt <<'PYC'
-          import sys
-          from cryptography import x509
-          from cryptography.hazmat.primitives import hashes, serialization
-          key = serialization.load_pem_private_key(open(sys.argv[1], 'rb').read(), None)
-          cert = x509.load_pem_x509_certificate(open(sys.argv[2], 'rb').read())
-          mine = key.public_key().public_bytes(
-              serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
-          theirs = cert.public_key().public_bytes(
-              serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
-          fp = cert.fingerprint(hashes.SHA256()).hex().upper()
-          print('  fork key : %s' % fp)
-          print('  secret   : %s' % ('matches the certificate' if mine == theirs else 'DOES NOT MATCH'))
-          if mine != theirs:
-              raise SystemExit('FORK_KEY is not the private key of %s: refusing to sign' % fp)
-          PYC
+          # Refuse a key that is not the fork's before anything is signed. fix_dex_and_sign.py
+          # generates a fresh key when one is missing, which would make a correctly-shaped APK that
+          # Android then refuses -- the exact failure this step exists to prevent. scripts/
+          # check_fork_key.py compares the secret's public key with the certificate in the repository.
+          # No heredoc here: bash wants its closing word at the start of a line, and a step's
+          # indentation puts it inside the script, so the heredoc swallowed the rest of the step.
+          python3 scripts/check_fork_key.py "$KEYDIR/peanuts-forked.key" peanuts/fork-signing/peanuts-forked.crt
           SRC=$(find android/app/build/outputs/apk -name '*.apk' | head -1)
           [ -n "$SRC" ] || { echo "no APK to package"; exit 1; }
           OUT="$GITHUB_WORKSPACE/Peanuts-Forked-$(cat FORKED-VERSION).apk"
