@@ -97,6 +97,12 @@ jobs:
         with:
           python-version: '3.12'
 
+      # PEANUTS: the fork APK's signing chain needs this. fix_dex_and_sign.py (the v2 signer) and
+      # scripts/check_fork_key.py both import cryptography, and a bare setup-python has no
+      # site-packages of ours: the first run of the fork step died on the import, not on a key.
+      - name: Install the signing chain's Python packages
+        run: python3 -m pip install --disable-pip-version-check --quiet cryptography
+
       - name: Set up JDK 17
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
@@ -368,24 +374,32 @@ jobs:
           mkdir -p "$KEYDIR"
           printf '%s\n' "$FORK_KEY" > "$KEYDIR/peanuts-forked.key"
           cp peanuts/fork-signing/peanuts-forked.crt "$KEYDIR/peanuts-forked.crt"
+          # Each stage announces itself: a failing run shows the last one reached, so the next fix
+          # does not need the job log.
+          stage() { echo "::group::fork APK: $1"; }
           # Refuse a key that is not the fork's before anything is signed. fix_dex_and_sign.py
           # generates a fresh key when one is missing, which would make a correctly-shaped APK that
           # Android then refuses -- the exact failure this step exists to prevent. scripts/
           # check_fork_key.py compares the secret's public key with the certificate in the repository.
           # No heredoc here: bash wants its closing word at the start of a line, and a step's
           # indentation puts it inside the script, so the heredoc swallowed the rest of the step.
-          python3 scripts/check_fork_key.py "$KEYDIR/peanuts-forked.key" peanuts/fork-signing/peanuts-forked.crt
+          stage key
+          python3 scripts/check_fork_key.py "$KEYDIR/peanuts-forked.key" peanuts/fork-signing/peanuts-forked.crt || { echo "::error::the key check failed"; exit 1; }
           SRC=$(find android/app/build/outputs/apk -name '*.apk' | head -1)
-          [ -n "$SRC" ] || { echo "no APK to package"; exit 1; }
+          [ -n "$SRC" ] || { echo "::error::no APK to package"; exit 1; }
+          echo "source: $SRC ($(stat -c%s "$SRC") bytes)" 
           OUT="$GITHUB_WORKSPACE/Peanuts-Forked-$(cat FORKED-VERSION).apk"
-          python3 scripts/package_second_app.py "$SRC" "$RUNNER_TEMP/forked.apk"
+          stage repack
+          python3 scripts/package_second_app.py "$SRC" "$RUNNER_TEMP/forked.apk" || { echo "::error::repack failed"; exit 1; }
           # 16 KB pages: Android 15+ loads a STORED .so only when its data starts on a 4096-byte
           # boundary, and fix_dex_and_sign.py's own verification fails the build when one does not
           # (17 libraries did, on the first run of this step). The gradle build does not zip-align
           # for us, so this is the zipalign pass. It rewrites the archive, so it must come before
           # the signature: signing an APK and then moving its bytes invalidates the v2 block.
-          python3 scripts/apk_align.py "$RUNNER_TEMP/forked.apk" "$RUNNER_TEMP/aligned.apk" 4096
-          python3 scripts/fix_dex_and_sign.py "$RUNNER_TEMP/aligned.apk" "$OUT" "$KEYDIR"
+          stage align
+          python3 scripts/apk_align.py "$RUNNER_TEMP/forked.apk" "$RUNNER_TEMP/aligned.apk" 4096 || { echo "::error::alignment failed"; exit 1; }
+          stage sign
+          python3 scripts/fix_dex_and_sign.py "$RUNNER_TEMP/aligned.apk" "$OUT" "$KEYDIR" || { echo "::error::signing failed"; exit 1; }
           echo "  fork APK: $OUT ($(stat -c%s "$OUT") bytes)"
           sha256sum "$OUT"
 
