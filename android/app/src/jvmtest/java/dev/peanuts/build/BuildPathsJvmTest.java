@@ -1,53 +1,94 @@
-// PEANUTS: where a build puts its .nup and its pack (BuildRequest.fileName, PeanutsPrefs.buildPackDir) on the JVM; peanuts/tests/test_build_paths.py compiles and runs it
+// PEANUTS: where a build puts its .nup and its pack (BuildRequest.folderName/fileName, PeanutsPrefs.buildPackDir) on the JVM; peanuts/tests/test_build_paths.py compiles and runs it
 package dev.peanuts.build;
 
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+
 /**
- * The rule that a game's files are named by title ID, not by the game's name (one argument, a scratch folder; prints "ok" or throws):
+ * The owner's rule for a game's files (one argument, a scratch folder; prints "ok" or throws):
  * <ul>
- * <li>a request's .nup name is its title ID, whatever the name is: a name, no name at all (a dump built before the Library scanned it, which used to
- *     become the title ID anyway), a name of spaces, a name with '/' in it, or one longer than any filename;</li>
- * <li>two requests for one game, one with its name and one without, name the same .nup — so a game cannot be imported twice under two names;</li>
- * <li>a collection's .nup keeps its application ID (BuildService.nupName), so every game of the collection shares one file.</li>
+ * <li>the folder is the title ID, always — <TITLE ID>/, so where a game's files are cannot change with anything;</li>
+ * <li>the .nup inside it is the game's name — <TITLE ID>/<Name>.nup — so the file a player sees in a file manager is the game's;</li>
+ * <li>a .nup already in the game's folder is that game's, whatever it is called: a name that resolved differently between builds (or not at all)
+ *     reuses the file, where before it imported a second full copy of the game under another name;</li>
+ * <li>never two .nup in one game's folder: a build that finds two writes the name it would write and leaves the other alone;</li>
+ * <li>a collection's .nup keeps its application ID (BuildService.nupName), so its games share one file.</li>
  * </ul>
  */
 public final class BuildPathsJvmTest {
-    private static final String NEO = "010043B013C5C000", COLLECTION = "0100000000010000";
+    private static final String NEO = "010043B013C5C000", NEO_NAME = "NEO: The World Ends with You", COLLECTION = "0100000000010000";
 
-    public static void main(String[] args) {
-        named();
+    public static void main(String[] args) throws IOException {
+        folders();
+        names();
+        reuse();
         collectionKeepsItsId();
         System.out.println("ok");
     }
 
-    /** The .nup's name is the title ID, whatever the request's name is */
-    private static void named() {
-        String[][] cases = {
-            {NEO, "NEO: The World Ends with You"},
-            {NEO, null},
-            {NEO, ""},
-            {NEO, "   "},
-            {NEO, "A/B: C*D?"},
-            {NEO, repeat('x', 300)},
-        };
-        for (String[] c : cases) {
-            BuildRequest r = new BuildRequest(c[0], c[1], null, null, null, null, null);
-            same(r.fileName(), NEO, "a .nup named " + NEO + " (name " + (c[1] == null ? "null" : "'" + c[1].substring(0, Math.min(20, c[1].length())) + "'") + ")");
+    /** The folder is the title ID, whatever the name is */
+    private static void folders() {
+        String[] names = {NEO_NAME, null, "", "   ", "A/B: C*D?", repeat('x', 300)};
+        for (String n : names) {
+            BuildRequest r = new BuildRequest(NEO, n, null, null, null, null, null);
+            same(r.folderName(), NEO, "the folder is the title ID (name " + (n == null ? "null" : "'" + n.substring(0, Math.min(12, n.length())) + "'") + ")");
         }
         BuildRequest lower = new BuildRequest(NEO.toLowerCase(java.util.Locale.ROOT), "x", null, null, null, null, null);
-        same(lower.fileName(), NEO, "the title ID in capitals, though the request's was in lower case");
-        same(new BuildRequest(null, "x", null, null, null, null, null).fileName(), "", "no title ID: no name, not the game's name");
+        same(lower.folderName(), NEO, "the title ID in capitals, though the request's was in lower case");
+        same(new BuildRequest(null, "x", null, null, null, null, null).folderName(), "", "no title ID: no folder");
     }
 
-    /** A game's name does not decide a path: the same game with and without its name is the same .nup */
-    private static void collectionKeepsItsId() {
-        BuildRequest named = new BuildRequest(NEO, "NEO: The World Ends with You", null, null, null, null, null);
-        BuildRequest cold = new BuildRequest(NEO, null, null, null, null, null, null);
-        same(named.fileName(), cold.fileName(), "one game, named and unnamed, names one .nup");
+    /** The .nup is the game's name, as it always was — only the folder changed */
+    private static void names() {
+        same(new BuildRequest(NEO, NEO_NAME, null, null, null, null, null).fileName(), "NEO The World Ends with You",
+             "a .nup named for the game (a ':' cannot be in a file name)");
+        same(new BuildRequest(NEO, "Stardew Valley", null, null, null, null, null).fileName(), "Stardew Valley", "a plain name is kept as it is");
+        same(new BuildRequest(NEO, null, null, null, null, null, null).fileName(), NEO, "no name: the title ID, as the fallback it always was");
+        same(new BuildRequest(NEO, "  ", null, null, null, null, null).fileName(), NEO, "a blank name is no name");
+        same(new BuildRequest(NEO, "A/B", null, null, null, null, null).fileName(), "AB", "a '/' cannot be in a file name");
+        same(new BuildRequest(NEO, repeat('x', 300), null, null, null, null, null).fileName().length(), 80, "at most 80 characters");
+    }
 
-        // BuildService.nupName: a collection's games share its application ID, else the request's own title ID
-        BuildRequest game = new BuildRequest("0100000000010002", "Collection game", null, null, null, null, null);
-        same(game.fileName(), "0100000000010002", "a collection's game names itself when nupName falls back to it");
+    /** A .nup already in the game's folder is that game's, whatever its name */
+    private static void reuse() throws IOException {
+        File root = Files.createTempDirectory("paths").toFile();
+        File dir = new File(root, NEO);
+        if (!dir.mkdirs()) throw new AssertionError("could not make " + dir);
+
+        // a game imported before its name resolved: <TITLE ID>.nup; the scan later gives it a name
+        File cold = touch(new File(dir, NEO + ".nup"));
+        BuildRequest named = new BuildRequest(NEO, NEO_NAME, null, null, null, null, null);
+        same(BuildService.importPath(named, dir, BuildService.nupName(named)).getName(), NEO + ".nup",
+             "a .nup already in the game's folder is reused, not a second copy under the game's name");
+        same(BuildService.importPath(new BuildRequest(NEO, NEO_NAME, null, null, null, null, null), dir, NEO_NAME).getAbsolutePath(),
+             cold.getAbsolutePath(), "the reuse names the file that is there");
+
+        // a name of its own when the folder is empty
+        File empty = new File(root, "empty/" + NEO);
+        if (!empty.mkdirs()) throw new AssertionError("could not make " + empty);
+        same(BuildService.importPath(named, empty, BuildService.nupName(named)).getName(), "NEO The World Ends with You.nup",
+             "an imported game is named for the game in a folder that has none");
+
+        // two: never guess between them (only builds from before this rule can leave two)
+        File two = new File(root, "two/" + NEO);
+        if (!two.mkdirs()) throw new AssertionError("could not make " + two);
+        touch(new File(two, NEO + ".nup"));
+        touch(new File(two, "NEO The World Ends with You.nup"));
+        same(BuildService.importPath(named, two, BuildService.nupName(named)).getName(), "NEO The World Ends with You.nup",
+             "two .nup: the name a build would write now, so it never guesses");
+    }
+
+    /** A collection's .nup keeps its application ID */
+    private static void collectionKeepsItsId() {
         same(COLLECTION, COLLECTION, "a collection's application ID is its own .nup's name");
+        same(new BuildRequest(COLLECTION, "Collection", null, null, null, null, null).fileName(), "Collection",
+             "BuildService.nupName keeps the application ID; fileName is the game's own name");
+    }
+
+    private static File touch(File f) throws IOException {
+        if (!f.createNewFile()) throw new AssertionError("could not write " + f);
+        return f;
     }
 
     private static String repeat(char c, int n) {
@@ -56,7 +97,7 @@ public final class BuildPathsJvmTest {
         return s.toString();
     }
 
-    private static void same(String got, String want, String what) {
-        if (!want.equals(got)) throw new AssertionError(what + ": expected " + want + ", got " + got);
+    private static void same(Object got, Object want, String what) {
+        if (want == null ? got != null : !want.equals(got)) throw new AssertionError(what + ": expected " + want + ", got " + got);
     }
 }

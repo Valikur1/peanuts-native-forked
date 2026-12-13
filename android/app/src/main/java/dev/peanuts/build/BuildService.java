@@ -31,7 +31,7 @@ import java.util.Locale;
  * The build: a foreground service ("Building &lt;name&gt;" with a progress bar) in the launcher's process that runs the steps in order on one worker thread, each
  * resumable (a step whose output is there already is skipped):
  * <ol>
- * <li><b>import</b> — an NSP/XCI base becomes &lt;gameDir&gt;/&lt;TITLE ID&gt;/&lt;TITLE ID&gt;.nup with its update and DLC inside ({@link Importer}: dev.peanuts.importer.Native.writeNup
+ * <li><b>import</b> — an NSP/XCI base becomes &lt;gameDir&gt;/&lt;TITLE ID&gt;/&lt;Name&gt;.nup with its update and DLC inside ({@link Importer}: dev.peanuts.importer.Native.writeNup
  *     after Native.keys on &lt;files&gt;/keys/prod.keys); skipped when the .nup is there and newer than every input. A .nup or a dump folder passes through.
  *     Import again ({@link Reimport}, {@link BuildRequest#replaceNup}) makes a .nup that is there anew: the new file is written beside it and takes its place
  *     only when the import is complete, and the pack made from the old file is marked ({@link PackNote}) so that Prepare makes its shaders again.</li>
@@ -526,8 +526,9 @@ public final class BuildService extends Service {
     private File importPart(BuildRequest r) {
         if (r == null || !r.needsImport()) return null;
         File buildGameDir = destination(r), replace = r.replaceNup;
-        File out = replace != null ? replace.getAbsoluteFile() : buildGameDir != null ? new File(buildGameDir, nupName(r) + ".nup")
-                : r.gameDir == null ? null : new File(new File(r.gameDir, nupName(r)), nupName(r) + ".nup");
+        // PEANUTS: the game's own folder is the title ID (BuildRequest.folderName), as stepImport's, and a .nup already there is reused
+        File dir = buildGameDir != null ? buildGameDir : r.gameDir == null ? null : new File(r.gameDir, r.folderName());
+        File out = replace != null ? replace.getAbsoluteFile() : dir == null ? null : importPath(r, dir, nupName(r));
         return out == null ? null : new File(out.getParentFile(), out.getName() + ".part");
     }
 
@@ -789,10 +790,27 @@ public final class BuildService extends Service {
         return app != null ? app : r.titleId;
     }
 
-    /** The imported .nup's file and folder name: BuildRequest.fileName, or a collection's application ID, so its games share one .nup */
+    /** The imported .nup's file name: BuildRequest.fileName, or a collection's application ID, so its games share one .nup */
     static String nupName(BuildRequest r) {
         String id = importId(r);
         return id.equals(r.titleId) ? r.fileName() : id;
+    }
+
+    /**
+     * The .nup a build of r writes or reuses in dir: {@code <dir>/<name>.nup}, or — PEANUTS — a .nup already in dir under another name, which is this
+     * game's, because dir is the game's own folder ({@link BuildRequest#folderName}).
+     *
+     * The name comes from the Library's scan and can be empty (a dump built before it was scanned), so the same game can resolve to two names between
+     * builds. While the folder was the name that imported a second full copy of the game; with a folder keyed by title ID it is one folder per game, so a
+     * .nup already there is reused rather than duplicated. A game with more than one .nup in its folder (only possible from builds made before this rule)
+     * keeps the name it would write now, so a build never guesses between two files.
+     */
+    static File importPath(BuildRequest r, File dir, String name) {
+        File out = new File(dir, name + ".nup");
+        if (out.isFile()) return out;
+        File[] fs = dir.listFiles((d, n) -> n.toLowerCase(Locale.ROOT).endsWith(".nup"));
+        if (fs == null || fs.length != 1) return out;
+        return fs[0].isFile() ? fs[0] : out;
     }
 
     /** (a) the .nup or direct NSP/XCI ExeFS folder from an NSP/XCI, or the base as it is */
@@ -827,10 +845,11 @@ public final class BuildService extends Service {
                 log("import: direct NSP/XCI received compressed input; converting all files to .nup");
             }
             // Convert existing direct build + new (compressed) update/DLC inputs into a .nup and remove direct/ once complete.
+            // PEANUTS: the .nup goes in the game's own folder, <game folder>/<TITLE ID>/ (BuildRequest.folderName), as stepImport's does
             File buildGameDir = destination(r);
-            File dir = buildGameDir != null ? buildGameDir : r.base.getParentFile();
+            File dir = buildGameDir != null ? buildGameDir : r.gameDir == null ? r.base.getParentFile() : new File(r.gameDir, r.folderName());
             if (dir == null) throw new IOException("The app cannot tell where to save the imported game. " + Prepare.RETRY_SHARE);
-            File out = new File(dir, nupName(r) + ".nup");
+            File out = importPath(r, dir, nupName(r));
             File packVolume = new File(dir, "pack");   // PEANUTS: the pack joins the .nup in the game's own folder (it was <build folder>/<TITLE ID>/pack, a sibling)
             File nup = runNupImport(r, desired, dir, out, false, dir, packVolume);
             directToDrop = r.base;   // it still plays the game as it was built: it goes only once the build of the .nup has ended ready (run)
@@ -849,9 +868,10 @@ public final class BuildService extends Service {
         List<File> inputs = r.inputs();
         // PEANUTS: both volumes move to the build folder when it is set (the .nup and the pack land under the same <title ID> folder there)
         File importDest = again ? replace.getAbsoluteFile().getParentFile() : buildGameDir != null ? buildGameDir : r.gameDir;
-        // PEANUTS: the .nup sits in <game folder>/<TITLE ID>/ with its pack beside it: nupName is the title ID now, so a game is
-        // imported to one place whatever its name resolved to (BuildRequest.fileName)
-        File dir = again ? importDest : buildGameDir != null ? buildGameDir : new File(r.gameDir, nupName(r)), out = again ? replace : new File(dir, nupName(r) + ".nup");
+        // PEANUTS: the folder is the title ID and the .nup inside it is the game's name — <game folder>/<TITLE ID>/<Name>.nup, with its pack beside it.
+        // The folder cannot change with the name, so a game is imported to one place whatever its name resolved to (BuildRequest.folderName, fileName)
+        File dir = again ? importDest : buildGameDir != null ? buildGameDir : new File(r.gameDir, r.folderName());
+        File out = again ? replace : importPath(r, dir, nupName(r));
         File packVolume = new File(dir, "pack");   // PEANUTS: the pack joins the .nup in the game's own folder (it was <build folder>/<TITLE ID>/pack, a sibling)
         if (dir == null) throw new IOException("The app cannot tell where to save the imported game. " + Prepare.RETRY_SHARE + "\n" + out);
         // Direct NSP/XCI mode (zero RomFS copy): extracts only ExeFS + control + nsp-direct.tsv into <dir>/direct/. Not for a collection's game: its

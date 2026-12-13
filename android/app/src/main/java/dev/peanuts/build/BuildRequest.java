@@ -14,7 +14,7 @@ public final class BuildRequest {
     public List<File> dlcs = new ArrayList<>();
     /** What goes in from these files (issue #867): which update, and which DLC stay out */
     public FileChoice take = FileChoice.ALL;
-    /** The library root (the game folder from setup); an imported .nup goes to &lt;gameDir&gt;/&lt;Name&gt;/&lt;Name&gt;.nup */
+    /** The library root (the game folder from setup); an imported .nup goes to &lt;gameDir&gt;/&lt;TITLE ID&gt;/&lt;Name&gt;.nup */
     public File gameDir;
     /** The game's explicit Build destination, or null to use the existing automatic placement. */
     public String buildDestination;
@@ -60,21 +60,29 @@ public final class BuildRequest {
     }
 
     /**
-     * The .nup's file and folder name: the title ID, always — {@code <TITLE ID>/<TITLE ID>.nup}.
+     * The folder a game's files go in: the title ID, always — {@code <game folder>/<TITLE ID>/}.
      *
-     * PEANUTS: it used to be the game's name, which made the name decide a path, not just a card. A
-     * name is not a stable identifier: the app fills it from the Library's scan, so building a game
-     * before it was scanned (a fresh install, a dump just added) imported it as
-     * {@code 010043B013C5C000/010043B013C5C000.nup}, and scanning first imported the same game as
-     * {@code NEO The World Ends with You/NEO The World Ends with You.nup} — two full copies of a
-     * 6 GB game, with whichever one the game page found deciding what played. A title ID is the one
-     * name a build cannot get wrong, and the player's name for the game stays where names belong:
-     * the build card, the history and the Library row.
+     * PEANUTS (owner, 2026-12-13): the folder decides WHERE a game's files are, so it may not depend on anything that can change. It used to be the
+     * game's name, which the app fills from the Library's scan: a game built before it was scanned went to {@code <TITLE ID>/} and, scanned first, to
+     * {@code <Name>/} — two full copies of one game (6 GB for NEO), with whichever the game page found deciding what played. A title ID cannot change.
+     */
+    String folderName() {
+        return titleId == null ? "" : titleId.toUpperCase(java.util.Locale.ROOT);
+    }
+
+    /**
+     * The .nup's file name: the game's name, so the file a player sees is the game's ({@code <TITLE ID>/<Name>.nup}) — the naming a build always used,
+     * under a folder that no longer moves.
      *
-     * A collection's .nup keeps its application ID (BuildService.nupName), so its games share one file.
+     * The name may be empty (a dump built before the Library scanned it). That no longer matters: the folder is the title ID, and a .nup already in a
+     * game's folder is that game's whatever it is called (BuildService.importPath), so the next build of the game reuses it instead of importing a
+     * second copy under another name.
      */
     String fileName() {
-        return titleId == null ? "" : titleId.toUpperCase(java.util.Locale.ROOT);
+        String n = name == null || name.trim().isEmpty() ? titleId : name.trim();
+        n = n.replaceAll("[\\\\/:*?\"<>|\\x00-\\x1f]", "").replaceAll("\\s+", " ").trim();
+        if (n.isEmpty()) n = titleId;
+        return n.length() > 80 ? n.substring(0, 80).trim() : n;
     }
 
     /**

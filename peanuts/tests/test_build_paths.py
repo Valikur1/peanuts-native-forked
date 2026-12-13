@@ -1,9 +1,14 @@
-"""Where a build puts its .nup and its pack: named by title ID, not by the game's name (BuildRequest.fileName, PeanutsPrefs.buildPackDir).
+"""Where a build puts its .nup and its pack: the folder is the title ID, the .nup is the game's name.
 
-PEANUTS, 2026-12-13 (owner): the .nup was named after the game (<Name>/<Name>.nup), and its name comes from the Library's scan. A game built before it
-was scanned imported as <TITLE ID>/<TITLE ID>.nup, and scanned first as <Name>/<Name>.nup: two full copies of one game, and whichever the game page
-found decided what played. The .nup is <TITLE ID>/<TITLE ID>.nup now, and its pack is <TITLE ID>/pack beside it (it was <build folder>/<TITLE ID>/pack,
-a sibling of the folder the .nup was in).
+PEANUTS (owner, 2026-12-13): "folder as TitleID then the nup is the original game name", and the pack beside the .nup:
+
+    <game folder>/<TITLE ID>/<Name>.nup      the .nup named for the game, under a folder that never changes
+    <game folder>/<TITLE ID>/pack            the pack next to it (it was <build folder>/<TITLE ID>/pack, a sibling)
+
+The folder is the title ID because it decides WHERE a game's files are: it used to be the game's name, which the app fills from the Library's scan, so a
+game built before it was scanned went to <TITLE ID>/ and, scanned first, to <Name>/ — two full copies of one game, with whichever the game page found
+deciding what played. The .nup keeps the game's name, which is what a player sees in a file manager; a name that resolved differently between builds is
+reused rather than duplicated, because a .nup already in the game's folder is that game's (BuildService.importPath).
 
 The JVM half (BuildPathsJvmTest, android/app/src/jvmtest) runs where a JDK is; the source checks below run always.
 """
@@ -24,17 +29,32 @@ def read(p):
 
 
 class Source(unittest.TestCase):
-    def test_the_nup_name_is_the_title_id(self):
+    def test_the_folder_is_the_title_id(self):
         src = read(BUILD / 'BuildRequest.java')
-        self.assertIn('return titleId == null ? "" : titleId.toUpperCase(java.util.Locale.ROOT);', src,
-                      'fileName is the title ID (a name is not a stable identifier: see its docstring)')
-        # the old rule built the name out of the request's name; it must not come back
-        self.assertNotIn('String n = name == null || name.trim().isEmpty() ? titleId : name.trim();', src,
-                         'a game\'s name must not decide its .nup\'s name again')
+        self.assertIn('String folderName() {\n        return titleId == null ? "" : titleId.toUpperCase(java.util.Locale.ROOT);', src,
+                      'folderName is the title ID (where a game\'s files are cannot depend on its name)')
+        # the folder must not be built out of the name again
+        self.assertNotIn('new File(r.gameDir, nupName(r))', read(BUILD / 'BuildService.java'),
+                         'the .nup\'s folder came from its name: the two full copies of one game came from that')
+
+    def test_the_nup_keeps_the_games_name(self):
+        src = read(BUILD / 'BuildRequest.java')
+        self.assertIn('String n = name == null || name.trim().isEmpty() ? titleId : name.trim();', src,
+                      'fileName is the game\'s name, with the title ID only when there is no name')
+        # and the name no longer decides the folder
+        self.assertIn('File dir = again ? importDest : buildGameDir != null ? buildGameDir : new File(r.gameDir, r.folderName());',
+                      read(BUILD / 'BuildService.java')),
+        'the import builds its folder from the title ID'
+
+    def test_an_existing_nup_is_reused(self):
+        src = read(BUILD / 'BuildService.java')
+        self.assertIn('static File importPath(BuildRequest r, File dir, String name)', src, 'importPath: a .nup already in the game\'s folder is reused')
+        self.assertIn('File out = again ? replace : importPath(r, dir, nupName(r));', src, 'the import site uses it')
+        self.assertEqual(src.count('importPath(r, dir, nupName(r))'), 3,
+                         'every site that names a .nup uses it: stepImport, the direct-to-.nup conversion, and importPart (the .part beside it)')
 
     def test_a_collection_keeps_its_application_id(self):
-        src = read(BUILD / 'BuildService.java')
-        self.assertIn('return id.equals(r.titleId) ? r.fileName() : id;', src,
+        self.assertIn('return id.equals(r.titleId) ? r.fileName() : id;', read(BUILD / 'BuildService.java'),
                       'a collection\'s .nup is its application ID, so its games share one file')
 
     def test_the_pack_goes_beside_the_nup(self):
@@ -42,15 +62,12 @@ class Source(unittest.TestCase):
         self.assertNotIn('new File(buildGameDir, "pack")', src,
                          'the pack went to <build folder>/<title ID>/pack, a sibling of the .nup\'s folder')
         self.assertIn('File packVolume = new File(dir, "pack");', src, 'the pack joins the .nup in the game\'s own folder')
-        # and `dir` is declared before it is read in the same block (a Java compile catches this; reading it here catches it without a JDK).
-        # Each site declares its own `dir`; the import's is "File dir = again ? importDest …", the direct-to-.nup conversion's is
-        # "File dir = buildGameDir != null ? buildGameDir : r.base.getParentFile()".
+        # `dir` is declared before it is read in the same block (a Java compile catches this; this reads it without a JDK)
         lines = src.splitlines()
         for ln, line in enumerate(lines):
             if 'File packVolume = new File(dir, "pack");' in line:
                 before = '\n'.join(lines[max(0, ln - 12):ln])
-                self.assertTrue('File dir = ' in before,
-                                'packVolume reads dir before any declaration of it above (line %d)' % (ln + 1))
+                self.assertIn('File dir = ', before, 'packVolume reads dir before any declaration of it above (line %d)' % (ln + 1))
 
     def test_the_build_folder_pack_matches_the_nup(self):
         """>build folder>/<TITLE ID> holds both, so a NEW build's pack lands beside a .nup built there"""
@@ -67,7 +84,7 @@ class Jvm(unittest.TestCase):
             c = subprocess.run(['javac', '-Xlint:all,-serial', '-Werror', '-encoding', 'UTF-8', '-d', d]
                                + [str(s) for s in src] + [str(TEST)], capture_output=True, text=True)
             self.assertEqual(c.returncode, 0, c.stderr)
-            r = subprocess.run(['java', '-cp', d, 'dev.peanuts.build.BuildPathsJvmTest'], capture_output=True, text=True, timeout=300)
+            r = subprocess.run(['java', '-cp', d, 'dev.peanuts.build.BuildPathsJvmTest', d], capture_output=True, text=True, timeout=300)
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(r.stdout.strip(), 'ok')
 
