@@ -331,9 +331,14 @@ jobs:
             echo "uepak.py break_ok: $(unzip -p /tmp/tools.zip dm/gfx/tools/uepak.py | grep -c 'break_ok')"
             echo "game profiles in tools.zip: $(unzip -l /tmp/tools.zip | grep -c 'dm/games/[0-9A-F]*/game.tsv')"
             echo '--- the games this APK must carry ---'
-            for t in 010043B013C5C000 010036E00FB20000 0100E65002BB8000 0100183010F12000; do
+            # The four of v2.1/v2.2, NFS: Hot Pursuit Remastered (v2.5's addition), then the
+            # two v2.3 and the two v2.4 games: a build that loses any of them stops here.
+            for t in 010043B013C5C000 010036E00FB20000 0100E65002BB8000 0100183010F12000 \
+                     010029B0118E8000 01006FE013472000 0100965017338000 \
+                     010076F0049A2000 010093801237C000; do
               n=$(unzip -l /tmp/tools.zip | grep -c "dm/games/$t/")
               echo "$t: $n files in tools.zip"
+              if [ "$n" -lt 1 ]; then echo "::error::the APK is missing $t"; exit 1; fi
             done
             echo '--- classes.dex ---'
             echo "classes.dex md5: $(unzip -p "$APK" classes.dex | md5sum | cut -d' ' -f1)"
