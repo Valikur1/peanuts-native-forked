@@ -202,7 +202,17 @@
     "010036E00FB20000",
     "0100E65002BB8000",
     "0100183010F12000",
-    "010043B013C5C000"
+    "010043B013C5C000",
+    "010029B0118E8000",
+    "01008EE0177A8000",
+    "0100B1A00D8CE000",
+    "010018100CD46000",
+    "010087701B092000",
+    "01006DC010326000",
+    "010060700AC50000",
+    "0100BC300CB48000",
+    "01006FE013472000",
+    "0100965017338000"
   ],
   "games": [
     {
@@ -455,9 +465,14 @@
           "version": "v65536",
           "number": 65536,
           "display": "1.1"
+        },
+        {
+          "version": "v0",
+          "number": 0,
+          "display": "1.0"
         }
       ],
-      "readme_update": "1.1",
+      "readme_update": "1.0, 1.1",
       "package": "v65536",
       "companion": false,
       "since": "0.1.10",
@@ -567,6 +582,26 @@
       "aka": [],
       "profile": "dm/games/01009970122E4000/game.tsv",
       "note": "dm/games/01009970122E4000/README.md"
+    },
+    {
+      "title_id": "01006DC010326000",
+      "name": "BRAVELY DEFAULT II",
+      "profile_name": "BRAVELY DEFAULT II",
+      "builds": [
+        {
+          "version": "v0",
+          "number": 0,
+          "display": "1.0.0"
+        }
+      ],
+      "readme_update": "1.0.0",
+      "package": "v0",
+      "companion": null,
+      "since": null,
+      "contributors": [],
+      "aka": [],
+      "profile": "dm/games/01006DC010326000/game.tsv",
+      "note": "dm/games/01006DC010326000/README.md"
     },
     {
       "title_id": "010060A00B53C000",
@@ -1037,6 +1072,26 @@
       "note": "dm/games/0100C1F0051B6000/README.md"
     },
     {
+      "title_id": "0100B1A00D8CE000",
+      "name": "DOOM Eternal",
+      "profile_name": "DOOM Eternal",
+      "builds": [
+        {
+          "version": "v983040",
+          "number": 983040,
+          "display": "1.15"
+        }
+      ],
+      "readme_update": "1.15",
+      "package": "v983040",
+      "companion": null,
+      "since": null,
+      "contributors": [],
+      "aka": [],
+      "profile": "dm/games/0100B1A00D8CE000/game.tsv",
+      "note": "dm/games/0100B1A00D8CE000/README.md"
+    },
+    {
       "title_id": "010073700E412000",
       "name": "Doraemon Story of Seasons",
       "profile_name": "Doraemon Story of Seasons",
@@ -1057,6 +1112,31 @@
       "aka": [],
       "profile": "dm/games/010073700E412000/game.tsv",
       "note": "dm/games/010073700E412000/README.md"
+    },
+    {
+      "title_id": "01008EE0177A8000",
+      "name": "Doraemon Story of Seasons - Friends of the Great Kingdom",
+      "profile_name": "Doraemon Story of Seasons - Friends of the Great Kingdom",
+      "builds": [
+        {
+          "version": "v458752",
+          "number": 458752,
+          "display": "1.3.0"
+        },
+        {
+          "version": "v262144",
+          "number": 262144,
+          "display": "1.1.2"
+        }
+      ],
+      "readme_update": "1.1.2, 1.3.0",
+      "package": "v458752",
+      "companion": null,
+      "since": null,
+      "contributors": [],
+      "aka": [],
+      "profile": "dm/games/01008EE0177A8000/game.tsv",
+      "note": null
     },
     {
       "title_id": "01009B50139A8000",
@@ -1497,6 +1577,26 @@
       "aka": [],
       "profile": "dm/games/010038B015560000/game.tsv",
       "note": "dm/games/010038B015560000/README.md"
+    },
+    {
+      "title_id": "0100BC300CB48000",
+      "name": "FINAL FANTASY X/X-2 HD Remaster",
+      "profile_name": "FINAL FANTASY X/X-2 HD Remaster",
+      "builds": [
+        {
+          "version": "v0",
+          "number": 0,
+          "display": "1.0.0"
+        }
+      ],
+      "readme_update": "1.0.0",
+      "package": "v0",
+      "companion": null,
+      "since": null,
+      "contributors": [],
+      "aka": [],
+      "profile": "dm/games/0100BC300CB48000/game.tsv",
+      "note": "dm/games/0100BC300CB48000/README.md"
     },
     {
       "title_id": "0100EB100AB42000",
@@ -2163,6 +2263,26 @@
       "note": "dm/games/0100152000022000/README.md"
     },
     {
+      "title_id": "01006FE013472000",
+      "name": "Mario Party Superstars",
+      "profile_name": "Mario Party Superstars",
+      "builds": [
+        {
+          "version": "v131072",
+          "number": 131072,
+          "display": "1.1.1"
+        }
+      ],
+      "readme_update": "1.1.1",
+      "package": "v131072",
+      "companion": null,
+      "since": null,
+      "contributors": [],
+      "aka": [],
+      "profile": "dm/games/01006FE013472000/game.tsv",
+      "note": "dm/games/01006FE013472000/README.md"
+    },
+    {
       "title_id": "0100BDE00862A000",
       "name": "Mario Tennis Aces",
       "profile_name": "Mario Tennis Aces",
@@ -2211,6 +2331,31 @@
       "aka": [],
       "profile": "dm/games/0100B99019412000/game.tsv",
       "note": "dm/games/0100B99019412000/README.md"
+    },
+    {
+      "title_id": "010060700AC50000",
+      "name": "MARVEL ULTIMATE ALLIANCE 3: The Black Order",
+      "profile_name": "MARVEL ULTIMATE ALLIANCE 3: The Black Order",
+      "builds": [
+        {
+          "version": "v524288",
+          "number": 524288,
+          "display": "4.0.1"
+        },
+        {
+          "version": "v0",
+          "number": 0,
+          "display": "1.0.0"
+        }
+      ],
+      "readme_update": "1.0.0, 4.0.1",
+      "package": "v524288",
+      "companion": null,
+      "since": null,
+      "contributors": [],
+      "aka": [],
+      "profile": "dm/games/010060700AC50000/game.tsv",
+      "note": "dm/games/010060700AC50000/README.md"
     },
     {
       "title_id": "0100149019460000",
@@ -2305,9 +2450,14 @@
           "version": "v327680",
           "number": 327680,
           "display": "2.1.0"
+        },
+        {
+          "version": "v0",
+          "number": 0,
+          "display": "1.0.0"
         }
       ],
-      "readme_update": "2.1.0",
+      "readme_update": "1.0.0, 2.1.0",
       "package": "v327680",
       "companion": true,
       "since": null,
@@ -2572,6 +2722,26 @@
       "aka": [],
       "profile": "dm/games/0100CBF022E18000/game.tsv",
       "note": "dm/games/0100CBF022E18000/README.md"
+    },
+    {
+      "title_id": "010029B0118E8000",
+      "name": "Need for Speed: Hot Pursuit Remastered",
+      "profile_name": "Need For Speed™ Hot Pursuit Remastered",
+      "builds": [
+        {
+          "version": "v196608",
+          "number": 196608,
+          "display": "1.0.3"
+        }
+      ],
+      "readme_update": "1.0.3",
+      "package": "v196608",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [],
+      "aka": [],
+      "profile": "dm/games/010029B0118E8000/game.tsv",
+      "note": "dm/games/010029B0118E8000/README.md"
     },
     {
       "title_id": "010043B013C5C000",
@@ -2935,6 +3105,26 @@
       "aka": [],
       "profile": "dm/games/01005CA01580E000/game.tsv",
       "note": "dm/games/01005CA01580E000/README.md"
+    },
+    {
+      "title_id": "010087701B092000",
+      "name": "Persona 5 Tactica",
+      "profile_name": "Persona 5 Tactica",
+      "builds": [
+        {
+          "version": "v262144",
+          "number": 262144,
+          "display": "1.1.0"
+        }
+      ],
+      "readme_update": "1.1.0",
+      "package": "v262144",
+      "companion": null,
+      "since": null,
+      "contributors": [],
+      "aka": [],
+      "profile": "dm/games/010087701B092000/game.tsv",
+      "note": "dm/games/010087701B092000/README.md"
     },
     {
       "title_id": "0100BA0003EEA000",
@@ -3459,6 +3649,26 @@
       "note": "dm/games/010099A00BC1E000/README.md"
     },
     {
+      "title_id": "010018100CD46000",
+      "name": "Resident Evil 5",
+      "profile_name": "Resident Evil 5",
+      "builds": [
+        {
+          "version": "v196608",
+          "number": 196608,
+          "display": "1.0.3"
+        }
+      ],
+      "readme_update": "1.0.3",
+      "package": "v196608",
+      "companion": null,
+      "since": null,
+      "contributors": [],
+      "aka": [],
+      "profile": "dm/games/010018100CD46000/game.tsv",
+      "note": "dm/games/010018100CD46000/README.md"
+    },
+    {
       "title_id": "01002A000CD48000",
       "name": "Resident Evil 6",
       "profile_name": "Resident Evil 6",
@@ -3868,6 +4078,26 @@
       "aka": [],
       "profile": "dm/games/0100000000010000/game.tsv",
       "note": "dm/games/0100000000010000/README.md"
+    },
+    {
+      "title_id": "0100965017338000",
+      "name": "Super Mario Party Jamboree",
+      "profile_name": "Super Mario Party Jamboree",
+      "builds": [
+        {
+          "version": "v458752",
+          "number": 458752,
+          "display": "2.3.0"
+        }
+      ],
+      "readme_update": "2.3.0",
+      "package": "v458752",
+      "companion": null,
+      "since": null,
+      "contributors": [],
+      "aka": [],
+      "profile": "dm/games/0100965017338000/game.tsv",
+      "note": "dm/games/0100965017338000/README.md"
     },
     {
       "title_id": "0100BC0018138000",
