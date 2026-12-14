@@ -283,6 +283,7 @@ branch or a force-push cannot lose the source tree an APK was built from:
 | `v2.4` | `f90da48d` | `49139779855` | 245,041,210 B |
 | `v2.5` | `1ac759a0` | `49186991303` | 245,166,908 B |
 | `v2.5-mh-stories-2` | `3142ad23` | not built | — (MH Stories 2 1.6.1) |
+| `v2.6` | `3a21028a` | `49282006798` | 245,167,096 B |
 
 Each tag's message names its run and artifact size; `git show v2.5` prints it. The shipped
 v2.5 APK's `assets/pack/tools.zip` and `res/raw/peanuts_games.json` are byte-identical to
@@ -304,3 +305,25 @@ of the 312 modified ones and the real v2.5 (`1ac759a0`) was on origin the whole 
 - **Keep the branch protection on GitHub** (Settings > Rules > Rulesets: the branch and `v*`
   tags, no deletion, no force-push). The API token in the sandbox cannot create rulesets
   (403), so that switch is set in the browser.
+
+## Build log
+
+### v2.6 — Monster Hunter Stories 2 1.6.1, 2026-12-14
+
+Run **`49282006798`** @ `3a21028a` — SUCCESS, all 19 steps green. Version `v2.6`,
+versionCode `20600000`. The only game change over v2.5: MH Stories 2
+(`0100E21011446000`) gains the 1.6.1 build (v786432), ported from PR #2987.
+
+| | |
+|---|---|
+| CI APK (`nxnative-debug.apk`) | 145,883,620 B, md5 `28e20e303186037263b162909b9015b4` |
+| `tools.zip` | 103,449,475 B, 2,705 files, 212 profiles |
+| `python.zip` | 5,655,766 B |
+| `classes.dex` md5 | `c7eee564e1e3ca2e6e3b41f7872e8aa4` |
+| `peanuts-apk` artifact | 245,167,096 B |
+| `native-libs` artifact | 99,164,789 B |
+| `fork-log` artifact | 1,030 B |
+
+The CI contents check names ten title IDs now (v2.5's nine plus
+`0100E21011446000`). MH Stories 2: 8 files in `tools.zip`. Details in
+`V2.6-CHANGES.md`.
