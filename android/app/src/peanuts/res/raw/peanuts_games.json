@@ -2581,13 +2581,18 @@
       "profile_name": "Monster Hunter Stories 2: Wings of Ruin",
       "builds": [
         {
+          "version": "v786432",
+          "number": 786432,
+          "display": "1.6.1"
+        },
+        {
           "version": "v589824",
           "number": 589824,
           "display": "1.5.2"
         }
       ],
-      "readme_update": "1.5.2",
-      "package": "v589824",
+      "readme_update": "1.5.2, 1.6.1",
+      "package": "v786432",
       "companion": false,
       "since": "0.2.0",
       "contributors": [
