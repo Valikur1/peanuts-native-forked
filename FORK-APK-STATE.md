@@ -269,3 +269,38 @@ Both found on b23; the script had only ever seen v1.2's single-dex APK.
   is not the release key). It now matches on the `Peanuts Native` prefix and keeps any suffix:
   `Peanuts Native dev` -> `Peanuts Forked dev`, which is the same 19 bytes, so it stays a byte
   patch and not a resource rebuild.
+
+## Saving the branch: tags, and where each shipped build lives
+
+Every shipped fork build has an annotated tag, pushed to `origin`, so a reset, a recreated
+branch or a force-push cannot lose the source tree an APK was built from:
+
+| tag | commit | CI run | `peanuts-apk` artifact |
+|---|---|---|---|
+| `v2.1` | `1c9fbbc6` | `49112256113` | 230,368,851 B |
+| `v2.2` | `617bd0aa` | `49120090130` | 236,757,044 B |
+| `v2.3` | `0be7fbea` | `49131089599` | 245,040,762 B |
+| `v2.4` | `f90da48d` | `49139779855` | 245,041,210 B |
+| `v2.5` | `1ac759a0` | `49186991303` | 245,166,908 B |
+| `v2.5-mh-stories-2` | `3142ad23` | not built | — (MH Stories 2 1.6.1) |
+
+Each tag's message names its run and artifact size; `git show v2.5` prints it. The shipped
+v2.5 APK's `assets/pack/tools.zip` and `res/raw/peanuts_games.json` are byte-identical to
+`v2.5`, so that tag is the tree to rebuild from if the rest is ever in doubt.
+
+`arena/010cba7f-peanuts-native-forked` tracks `origin/arena/010cba7f-peanuts-native-forked`
+(`git branch --set-upstream-to`), and the clone is no longer shallow (`git fetch --unshallow`),
+so `git status` shows how far the branch is ahead or behind.
+
+Three rules from 2026-12-14, when a branch recreated at `0aa7a8d` held 213 new files but none
+of the 312 modified ones and the real v2.5 (`1ac759a0`) was on origin the whole time:
+
+- **Push before ending a session.** Uncommitted work, and untracked notes, are not on origin.
+  A stash is a reflog entry, not a backup — it disappears with the clone and does not survive
+  a reset that removes its base.
+- **Compare before a reset or checkout.** `git fetch origin` and
+  `git ls-remote origin refs/heads/arena/010cba7f-peanuts-native-forked` first; if they differ
+  from `git rev-parse HEAD`, look at the difference before overwriting anything.
+- **Keep the branch protection on GitHub** (Settings > Rules > Rulesets: the branch and `v*`
+  tags, no deletion, no force-push). The API token in the sandbox cannot create rulesets
+  (403), so that switch is set in the browser.
