@@ -10,9 +10,12 @@ update applied also builds.
 
 | PR | Game | Title ID | We have | PR adds |
 |---|---|---|---|---|
-| #3089 | Metroid Dread | `010093801237C000` | `v327680` (2.1.0) only, **shipped** | `v0` (1.0.0) |
-| #3088 | Bayonetta | `010076F0049A2000` | `v65536` (1.1) only, **shipped** | `v0` (1.0) |
+| #3089 | Metroid Dread | `010093801237C000` | `v0` (1.0.0) + `v327680` (2.1.0), **done in v2.4** | already in |
+| #3088 | Bayonetta | `010076F0049A2000` | `v0` (1.0) + `v65536` (1.1), **done in v2.4** | already in |
 | #3090 | Atelier Ryza DX | `0100199023B2E000` | `v65536` (1.2.0), **not shipped** | `v0` (1.0.0) |
+
+**#3088 and #3089 were taken in v2.4 (`62cc7d64`); only #3090 is still open and it
+matters only if Atelier Ryza DX ships.**
 
 Why #3088 and #3089 matter: both games are in the APK already, but only for the
 updated build. A player whose copy is the base game with no update gets no match
@@ -252,3 +255,31 @@ Celeste 1.3.0.0 (#3020), Skyrim (#1760), Mario + Rabbids Sparks of Hope (#723).
 (`d1048c20`, `16bd84a4`, `47b10e6c`, `9bc12a70`), `509aa453` (Opus audio),
 `feb1e091` (hle_uemalloc lockspin). A dev rebase is its own project, not a
 release PR.
+
+### Benefit check for OUR fork (asked 2026-12-14)
+
+Which of the deferred items would actually change something for the games this fork
+ships, read against the owner's hardware (AYN Odin 2 / Snapdragon 8 Gen 2 / Adreno 740,
+Turnip) and the 211-game catalogue.
+
+**Clear benefit — touches games we ship:**
+
+| item | why it benefits us |
+|---|---|
+| #3108 audio renderer event | 5 named games are all shipped here: MK8 Deluxe, FE: Three Houses, SMB Wonder, Tomodachi Life, ACNH. Strong evidence (alternating runs, Three Houses 2/2 looped without, 0/2 with; MK8D 2000/2000 updates >1 ms without, ≤5 with). General to every game with audio renderer effects. |
+| #3091 Turnip zero-byte block leak | Every game on Turnip — the owner's driver. BotW (shipped) leaks ~100–150 MiB/hour, TotK ~0.9 MiB/min. No long session tested by the author; taking it = being the tester. |
+| #3021 / #3019 / #3018 / #2969 build rows | Direct matches to shipped games whose profiles lack the build the player may have: Silksong 1.0.30000b, SM3DW+BF 1.1.0, NieR:Automata ASIA 1.0.2, PMD RTDX 1.0.2 (plus #1171's abort-after-38-min fix). Pure profile data; #2969 depends on #3128. |
+| #2212 / #1948 | 60 fps rows for Arkham Knight and Red Dead Redemption — both shipped with no fps row today. **But these are per-game profiles, and the owner's handpicked rule says additions only if named.** |
+
+**Conditional / weak for us:**
+
+| item | why not (yet) |
+|---|---|
+| #3155 B2T mirror 2-D dispatch | Fixes LEGO Star Wars (not ours); the skip is "large texture mirrors", possible for any NVN game with a >4096 texture, but no shipped title is named. Only stage the switch `DM_VK_B2T_GRID=1`? — PR says opt-in, off by default. |
+| #3134 Qualcomm 512.840 push-descriptor | Fixes Qualcomm's 512.840 driver (Adreno 840); our device is the Adreno 740 on Turnip (Qualcomm's driver does not even run the app). Only matters if the owner moves to an Adreno 840 phone. |
+| #3126 virtual-pool O(log R) | Performance only, no fps claim; one test on BotW (shipped); sparse virtual pools exist in a handful of profiles (4 mention sparse; 3 shipped). Low risk, low expected gain. |
+| #3132 shadercache.nx reader | Reader for Blind Squirrel games; none of ours uses shadercache.nx (BioShock Infinite has no shader_files.tsv entry). |
+| #3139 blur chains at 1x | Resolution scale > 1x; no shipped profile sets a res scale. |
+| #3154 + #995 GL/EGL presenter | Balatro and Digimon Story Cyber Sleuth are in the tree, **unshipped**; only matters if those ship. |
+| #3090 Atelier Ryza DX v0 | not shipped. |
+| GOD EATER 3 (#1236), Raidou | not in the tree; a new game each, not a benefit to what we ship. |
