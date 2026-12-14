@@ -207,3 +207,48 @@ A driver named in #3108's testing as `TurnipZ v0.5.0 (Mesa git-052b2a04bc)` is
 **`AlexSanz0902/turnip-sd865-z`** — the repo whose Adreno 740 support is
 labelled untested upstream. It is what a Peanuts contributor develops against,
 so "untested for the 740" undersells it.
+
+## Seen 2026-12-14 (recon after v2.6) — parked, to consider in a future batch
+
+From `RECON-2026-12-14b.md`: `up/dev` `5acca05b` (189 commits past 0.2.1), `up/main`
+`a5ff1590` still 0.2.1, 457 open PRs. Nothing taken.
+
+### Performance / correctness — new, all shared runtime, all unreviewed
+
+| PR | author | size | what it does | note |
+|---|---|---|---|---|
+| #3155 | Filip722 | +154/−105 | 2-D compute dispatch for oversized B2T mirror groups (fixes LEGO Star Wars white/rainbow flood) | off by default, `DM_VK_B2T_GRID=1` to test; on AYN Thor/Adreno 740 it fixes the bug |
+| #3134 | TristanAdams03 | +5/−2 | reset push-descriptor cache at pass begin, fixes Qualcomm 512.840 (Adreno 840) | tiny; bisected on AYN Thor with 512.840 |
+| #3139 | steinpdh | +260/−14 | resolution scale: blur chains kept at 1x, read through 1x copies (replaces #1093) | mergeable:dirty (conflict) |
+| #3126 | g0giberry | +350/−55 | O(log R) virtual-pool run table + replay-thread lookup cache | split from #2454 per review; mergeable clean |
+| #3154 (+ #995) | stiben7 | +1711/−20 ; #995 big | Android GL: desktop OpenGL titles on GLES (Digimon Story Cyber Sleuth); window/presenter for EGL/GL titles (Demon Throttle, Balatro) | #3154 depends on #995; both open, #995 has 8 comments |
+| #3132 | EctoInkDev | +177/−3 | shadercache.nx NVN shaders read across zlib block boundaries | 46 tests, separate from BioShock profile #3120 |
+
+Best candidates if a perf batch is ever wanted: **#3108** (already logged above —
+audio stalls, strong evidence, all 5 named games in our set), **#3134**, **#3155**,
+**#3126**. All unreviewed upstream, so "taking it means being the tester" applies.
+
+### Game build rows — open PRs that would upgrade profiles we ship
+
+Our profile lacks the build/feature these add:
+
+| PR | game | what it adds | we have |
+|---|---|---|---|
+| #3021 | Hollow Knight: Silksong `010013C00E930000` | 1.0.30000b (v720896) | 1.0.30000 only |
+| #3019 | Super Mario 3D World + Bowser's Fury `010028600EBDA000` | 1.1.0 (v65536) | 1.2.2 only |
+| #3018 | NieR:Automata (ASIA) `0100B8E016F76000` | 1.0.2 (v65536) | 1.0.3 only |
+| #2212 | Batman: Arkham Knight `0100ACD0163D0000` | 60 fps frame-limit row (30 or 60 from the limit) | profile yes, fps row no |
+| #1948 | Red Dead Redemption `01007820196A6000` | 60 fps through sm_FrameLock + audio_clock own | no fps rows |
+| #1171 / #2969 | Pokémon Mystery Dungeon RTDX `01003D200BAA2000` | abort-after-38-min fix (thread stack allocator) + 1.0.2 row | 1.0.0 only |
+
+In-tree but unshipped profiles with open PRs (only matter if the game is ever
+shipped): Atelier Ryza DX (#3090), Suikoden I&II (#3070/#1540), Pikmin 4 (#3069),
+Celeste 1.3.0.0 (#3020), Skyrim (#1760), Mario + Rabbids Sparks of Hope (#723).
+
+### dev-only changes worth a look if we ever rebase onto dev
+
+`3d9fa91c` (Qualcomm subgroup size), `d6c53de0` (texture cache under pressure),
+`9ca398ca` (shaderInt64), `f4c568bc` (DM_VK_BAR_SPLIT), the Running-display series
+(`d1048c20`, `16bd84a4`, `47b10e6c`, `9bc12a70`), `509aa453` (Opus audio),
+`feb1e091` (hle_uemalloc lockspin). A dev rebase is its own project, not a
+release PR.
