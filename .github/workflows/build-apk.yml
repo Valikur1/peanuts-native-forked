@@ -410,18 +410,7 @@ jobs:
           KEYDIR="$RUNNER_TEMP/forkkey"
           mkdir -p "$KEYDIR"
           printf '%s\n' "$FORK_KEY" > "$KEYDIR/peanuts-forked.key"
-          # What the secret actually holds, without printing it: the first bytes, the length and
-          # the line count are enough to tell a PEM key from a base64 p12 from a truncated paste,
-          # and none of them is secret material.
-          echo "  FORK_KEY: $(printf '%s' "$FORK_KEY" | wc -c) bytes, $(printf '%s' "$FORK_KEY" | wc -l) newlines"
-          echo "  starts  : $(printf '%s' "$FORK_KEY" | head -c 40 | tr -d '\n')"
-          echo "  ends    : $(printf '%s' "$FORK_KEY" | tail -c 40 | tr -d '\n')"
-          echo "  bytes[64:112] hex: $(printf '%s' "$FORK_KEY" | od -An -tx1 -j64 -N48 | tr -d '\n')"
-          echo "  lines with anything outside base64+markers: $(printf '%s' "$FORK_KEY" | grep -c '[^A-Za-z0-9+/=—-]' || true)"
-          case "$FORK_KEY" in
-            *"-----BEGIN"*) echo "  form    : PEM" ;;
-            *) echo "  form    : not PEM (expected base64 PKCS#12)" ;;
-          esac
+          # Never log any part of the secret: GitHub masks the whole value, not arbitrary fragments.
           cp peanuts/fork-signing/peanuts-forked.crt "$KEYDIR/peanuts-forked.crt"
           # Each stage announces itself: a failing run shows the last one reached, so the next fix
           # does not need the job log.

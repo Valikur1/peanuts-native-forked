@@ -63,7 +63,7 @@ def load_key(raw, path):
         clean = ''.join(ch for ch in body if ch in keep)
         dropped = sorted({ch for ch in body if ch not in keep and not ch.isspace()})
         if dropped:
-            print('  dropped from the PEM body: %r' % ''.join(dropped)[:60])
+            print('  removed non-base64 characters from the PEM body')
         # Padding is put back before decoding, and each attempt is caught: b64decode RAISES on an
         # unpadded body rather than returning a short read, so a tuple of candidates loses the
         # good one the moment the first raises (CI: "binascii.Error: Incorrect padding"). A body
@@ -86,15 +86,13 @@ def load_key(raw, path):
                         + base64.encodebytes(blob) + b'-----END ' + kind.encode() + b'-----\n', None)
                 except Exception:
                     continue
-        raise SystemExit('%s: a PEM %s whose body is not a loadable key even after removing '
-                         'everything that is not base64 (%d base64 characters kept)'
-                         % (path, kind, len(clean)))
+        raise SystemExit('%s: PEM body is not a loadable key after removing non-base64 characters'
+                         % path)
     # not PEM: try base64 PKCS#12, which is what a .p12 file base64'd looks like
     try:
         blob = base64.b64decode(text.strip(), validate=True)
     except (binascii.Error, ValueError):
-        head = text.strip()[:40]
-        raise SystemExit('%s: neither a PEM key nor base64 PKCS#12 (starts %r)' % (path, head))
+        raise SystemExit('%s: neither a PEM key nor base64 PKCS#12' % path)
     for password in (P12_PASSWORD, None):
         try:
             key, _cert, _extra = pkcs12.load_key_and_certificates(blob, password)
