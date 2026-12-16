@@ -391,21 +391,25 @@ jobs:
       # One repository secret, FORK_KEY: the PEM private key (google_drive/key/peanuts-forked.key).
       # Its certificate is not a secret -- it ships inside every APK it signs -- so it is checked in at
       # peanuts/fork-signing/peanuts-forked.crt instead of being another thing to configure.
-      # Without FORK_KEY the fork APK is not made and this step says so: an unsigned or debug-signed
-      # APK under the fork's package would be a worse thing to hand a player than no APK.
+      # An all-titles fork build must fail if FORK_KEY is missing, rather than succeed with only
+      # the upstream APK. A one-title bring-up build may still run without the key.
       - name: Make the installable fork APK
         if: success()
         env:
           FORK_KEY: ${{ secrets.FORK_KEY }}
+          BUILD_MODE: ${{ github.event.inputs.mode || 'all' }}
         run: |
           # tee, so a failure can be read back from the artifact below without the job log (the
           # log download is not reachable from every client; the artifact is).
           exec > >(tee -a "$RUNNER_TEMP/fork.log") 2>&1
           set -uo pipefail
           if [ -z "${FORK_KEY:-}" ]; then
-            echo "::warning::FORK_KEY is not set: the fork APK was not made, only the upstream one."
-            echo "Add FORK_KEY (the PEM private key, google_drive/key/peanuts-forked.key) to make this run produce it."
-            exit 0
+            if [ "$BUILD_MODE" = "one" ]; then
+              echo "::warning::FORK_KEY is not set: this bring-up build contains no fork APK."
+              exit 0
+            fi
+            echo "::error::FORK_KEY is not set: the all-titles fork APK cannot be made."
+            exit 1
           fi
           KEYDIR="$RUNNER_TEMP/forkkey"
           mkdir -p "$KEYDIR"
@@ -451,6 +455,9 @@ jobs:
           python3 scripts/fix_dex_and_sign.py "$RUNNER_TEMP/aligned.apk" "$OUT" "$KEYDIR" || { echo "::error::signing failed"; exit 1; }
           echo "  fork APK: $OUT ($(stat -c%s "$OUT") bytes)"
           sha256sum "$OUT"
+          # The signing script verifies the final v2 signature; key check above matches it to the
+          # fork certificate. Publish only the public digest and size, never any key material.
+          echo "::notice::Verified fork APK $(basename "$OUT"): $(stat -c%s "$OUT") bytes; SHA-256 $(sha256sum "$OUT" | cut -d' ' -f1)"
 
       - name: Upload APK
         if: success()
