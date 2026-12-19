@@ -1,0 +1,19 @@
+# Jump Force: bounded texture-input diagnostic
+
+This is a diagnostic, not a fix. In a user-provided metadata trace, the Jump Force cloth fragment shader `5214f0955858fb0b` bound four images (bindings 264–267) that had also been logged as color render targets in the same frames, in the earlier and later portions of a run. The user identified New York as first and Training as second. The trace does not label the scenes and does not show the image values, so it neither proves these are lighting inputs nor that either scene is incorrect.
+
+The earlier run of `DM_VK_TEX_STATS` on a different character shader spent 5,000 value lines on repeated scans of one texture. This experiment adds `DM_VK_TEX_STATS_EVERY` to the existing scanner: when set to N, each selected shader is sampled at most once per N frames (unless `DM_VK_TEX_STATS_DRAWS` requests more than one draw on the sampled frame). The default, 1, preserves existing behavior. `DM_VK_TEX_STATS_LINES` remains a separate value-line limit. This does **not** detect fights: it scans during any matching draws, including menus, and the budget can still be exhausted. It samples the first matching draw by default, not every character or draw. It reads level 0 of supported directly bound sampled textures and logs per-channel nonzero proportions and maximum absolute values, not pixels, color correctness, bindless inputs, or full textures. The scanner ends passes and disables the encoder while enabled, and may change performance and timing. An output of zero or a difference between scenes is not by itself evidence of a bug; shaders can legitimately use different inputs.
+
+The experimental APK is based on the exact v2.7 source commit `4c99eb82e7273b929421b70c35b78de11495bb06` with the earlier alias-sync patch (still default-off), the texture diagnostic, and a package-specific save isolation guard. Its separate package is `dev.nxnative.android.jflightdiag`; it is debug signed, contains only the Jump Force profile, and is not a release or a replacement for the user's working v2.7 app. The APK size and checksum must be verified from the completed CI build before asking the user to install it. At game launch this package selects only its own `Android/data/dev.nxnative.android.jflightdiag/files/saves/<id>` save and refuses to start if that folder cannot be created; it does not migrate or fall back to shared saves and skips the shared before-build backup. This means the save starts empty and progress from another app is not automatically available. The package and guard have not yet been tested on a device. The game/pack/build locations may still be shared; no rebuilding, replacing or modifying them is authorized. Never copy, modify, or delete the user's existing saves.
+
+For a test, use separate runs for New York and Training, the same character and opponent where possible, and retain the logs and scene labels. In this diagnostic APK only, the proposed Extra environment lines are:
+
+```text
+DM_VK_TEX_STATS=5214f0955858fb0b
+DM_VK_TEX_STATS_EVERY=150
+DM_VK_TEX_STATS_LINES=1500
+```
+
+Remove those lines when done. A 150-frame interval is about five seconds at 30 fps, but the line budget and whether any inputs are supported must be checked in each log. If the limit is exhausted or no meaningful fight-period lines were collected, the run is inconclusive, not a failure of the lighting hypothesis. Do not enable unneeded image dumps or publish game-derived assets.
+
+Validation: `dm/tools/tests/test_vk_texstats_interval.py` compiles the actual scheduling function with host stubs and checks the default, interval, per-shader independence, draw quota, line budget, and reset behavior. It does not test the GPU scanner, Android, or a game. The workflow applies the diagnostic patch to v2.7 with zero fuzz, builds a uniquely named debug package, checks its package and signature, and records its checksum. An Android build is not a device test.

@@ -524,6 +524,17 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
      * (&lt;app files&gt;/save/&lt;id&gt;, "migrated"), else from &lt;Switch2 root&gt;/save-seed/&lt;id&gt; (seeded). Falls back to that private folder.
      */
     private File saveDir(File files, File game, String id) throws IOException {
+        // This diagnostic package must never fall back to a shared or migrated save.
+        if ("dev.nxnative.android.jflightdiag".equals(getPackageName())) {
+            if (files == null) throw new IOException("diagnostic app storage is unavailable");
+            File dir = new File(files, "saves/" + id);
+            holdLock(dir);
+            if (SaveStore.recoverLocked(dir)) saveNote = "an interrupted diagnostic save restore was finished";
+            String users = UserSaveDirs.recoverUsers(dir); if (users != null) saveNote = users;
+            if ((!dir.isDirectory() && !dir.mkdirs()) || !dir.canWrite()) throw new IOException("cannot create diagnostic save folder " + dir);
+            saveHow = "isolated diagnostic save";
+            return dir;
+        }
         File priv = new File(files, "save/" + id);
         String chosen = Prefs.folder(this, "save_" + id);   // the user's pick (Folders…): used as it is, never migrated into or seeded (the launcher asked about copying)
         // PEANUTS: the saves folder of Settings › Library, set but out of reach (no All files access, the folder gone, or this game's folder in it gone once it
@@ -1048,7 +1059,10 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             // its temp, logs and host are its own. So every start of it (the card's edition switch, a frontend, a shortcut) plays the same save
             String saveId = pack.application.isEmpty() ? id : pack.application;
             File save = dev.peanuts.build.ShaderCapture.save(this);   // PEANUTS: a preparation boot never opens the player's save
-            if (save == null) { save = saveDir(files, game, saveId); beforeNewBuild(save, game, id, saveId, packDir); }   // PEANUTS: beforeNewBuild (#514)
+            if (save == null) {
+                save = saveDir(files, game, saveId);
+                if (!"dev.nxnative.android.jflightdiag".equals(getPackageName())) beforeNewBuild(save, game, id, saveId, packDir);
+            }   // PEANUTS: beforeNewBuild (#514); no shared backup for the isolated diagnostic package
             SaveGuard.start(this);   // the quick menu's Save guard watches the save from its lock on (the Peanuts tab; none for a preparation boot)
             File temp = mkdirs(new File(files, "temp/" + id)), root = mkdirs(new File(files, "root"));   // PEANUTS: save is chosen above
             // The DLC links live in internal app storage: the external files folder is shared storage (FUSE), which refuses symbolic links (errno not yet confirmed on a phone; a refused link is now a [RED] line), so

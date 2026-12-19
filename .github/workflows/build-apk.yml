@@ -1,5 +1,5 @@
-# Experimental, manually dispatched Jump Force build. This file exists on the
-# experiment branch only; it does not build or sign an update to the fork app.
+# Experimental, manually dispatched Jump Force diagnostic. It does not build
+# or sign an update to the fork app or the earlier alias test app.
 name: build-apk
 
 on:
@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 jobs:
-  jump-force-alias-test:
+  jump-force-lighting-diagnostic:
     runs-on: ubuntu-24.04
     timeout-minutes: 100
     env:
@@ -32,21 +32,26 @@ jobs:
           path: v27-source
           persist-credentials: false
 
-      - name: Apply the renderer-only experiment to v2.7
+      - name: Apply the isolated diagnostic patch to v2.7
         shell: bash
         run: |
           set -euo pipefail
           test "$(git -C v27-source rev-parse HEAD)" = "$V27_SHA"
-          git diff --check "$EXPERIMENT_BASE" "$GITHUB_SHA" -- dm/gfx/vk_android/vka.h dm/gfx/vk_android/vka_draw.c dm/gfx/vk_android/vka_tex.c
-          git diff "$EXPERIMENT_BASE" "$GITHUB_SHA" -- dm/gfx/vk_android/vka.h dm/gfx/vk_android/vka_draw.c dm/gfx/vk_android/vka_tex.c > "$RUNNER_TEMP/renderer.patch"
-          test -s "$RUNNER_TEMP/renderer.patch"
-          patch --directory=v27-source --strip=1 --fuzz=0 --forward --dry-run < "$RUNNER_TEMP/renderer.patch"
-          patch --directory=v27-source --strip=1 --fuzz=0 --forward < "$RUNNER_TEMP/renderer.patch"
+          git diff --check "$EXPERIMENT_BASE" "$GITHUB_SHA" -- dm/gfx/vk_android/vka.h dm/gfx/vk_android/vka_draw.c dm/gfx/vk_android/vka_tex.c dm/gfx/vk_android/vka_nanscan.c android/app/src/main/java/dev/nxnative/android/GameActivity.java
+          git diff "$EXPERIMENT_BASE" "$GITHUB_SHA" -- dm/gfx/vk_android/vka.h dm/gfx/vk_android/vka_draw.c dm/gfx/vk_android/vka_tex.c dm/gfx/vk_android/vka_nanscan.c android/app/src/main/java/dev/nxnative/android/GameActivity.java > "$RUNNER_TEMP/diagnostic.patch"
+          test -s "$RUNNER_TEMP/diagnostic.patch"
+          patch --directory=v27-source --strip=1 --fuzz=0 --forward --dry-run < "$RUNNER_TEMP/diagnostic.patch"
+          patch --directory=v27-source --strip=1 --fuzz=0 --forward < "$RUNNER_TEMP/diagnostic.patch"
           git -C v27-source diff --check
           grep -F 'VKA_ENV("DM_VK_ALIAS_SYNC", 0)' v27-source/dm/gfx/vk_android/vka_tex.c
+          grep -F 'DM_VK_TEX_STATS_EVERY' v27-source/dm/gfx/vk_android/vka_nanscan.c
+          grep -F '"dev.nxnative.android.jflightdiag".equals(getPackageName())' v27-source/android/app/src/main/java/dev/nxnative/android/GameActivity.java
+          grep -F 'isolated diagnostic save' v27-source/android/app/src/main/java/dev/nxnative/android/GameActivity.java
           test "$(grep -c 'vka_tex_alias_flush(g_cb)' v27-source/dm/gfx/vk_android/vka_draw.c)" = 4
           test -f v27-source/dm/games/0100183010F12000/game.tsv
-          sha256sum "$RUNNER_TEMP/renderer.patch"
+          cp dm/tools/tests/test_vk_texstats_interval.py v27-source/dm/tools/tests/
+          python3 v27-source/dm/tools/tests/test_vk_texstats_interval.py
+          sha256sum "$RUNNER_TEMP/diagnostic.patch"
 
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
@@ -87,8 +92,8 @@ jobs:
         run: |
           set -euo pipefail
           ./gradlew assembleDebug --no-daemon --stacktrace \
-            -PnxApp=peanuts -PnxAppId=jfaliastest '-PnxLabel=Peanuts JF Alias Test' \
-            -PnxVersion=2.7.0-jfalias -PnxGames=0100183010F12000 \
+            -PnxApp=peanuts -PnxAppId=jflightdiag '-PnxLabel=Peanuts JF Lighting Diagnostic' \
+            -PnxVersion=2.7.0-jflightdiag -PnxGames=0100183010F12000 \
             -PnxGenericHost=true -PnxKits=bundled -PnxPackEngine=native \
             "-PnxPackStage=$RUNNER_TEMP/nxpack/stage"
 
@@ -99,11 +104,11 @@ jobs:
           mapfile -t apks < <(find v27-source/android/app/build/outputs/apk -type f -name '*.apk' | sort)
           test "${#apks[@]}" = 1
           mkdir -p "$RUNNER_TEMP/deliver"
-          APK="$RUNNER_TEMP/deliver/peanuts-jf-alias-test.apk"
+          APK="$RUNNER_TEMP/deliver/peanuts-jf-lighting-diagnostic.apk"
           cp "${apks[0]}" "$APK"
           TOOLS="$ANDROID_HOME/build-tools/36.0.0"
           PACKAGE=$("$TOOLS/aapt" dump badging "$APK" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
-          test "$PACKAGE" = dev.nxnative.android.jfaliastest
+          test "$PACKAGE" = dev.nxnative.android.jflightdiag
           "$TOOLS/apksigner" verify --verbose --print-certs "$APK" > "$RUNNER_TEMP/signature.txt"
           unzip -p "$APK" assets/pack/tools.zip > "$RUNNER_TEMP/tools.zip"
           unzip -l "$RUNNER_TEMP/tools.zip" > "$RUNNER_TEMP/tools-list.txt"
@@ -111,16 +116,16 @@ jobs:
           unzip -l "$APK" > "$RUNNER_TEMP/apk-list.txt"
           grep -q 'lib/arm64-v8a/libnxhost.so' "$RUNNER_TEMP/apk-list.txt"
           grep -q 'lib/arm64-v8a/libnximport.so' "$RUNNER_TEMP/apk-list.txt"
-          unzip -p "$APK" lib/arm64-v8a/libnxhost.so | strings | grep -F 'DM_VK_ALIAS_SYNC' > /dev/null
+          unzip -p "$APK" lib/arm64-v8a/libnxhost.so | strings | grep -F 'DM_VK_TEX_STATS_EVERY' > /dev/null
           {
             echo 'EXPERIMENTAL: not a release or a confirmed fix.'
             echo "package: $PACKAGE"
             echo "v2.7 source: $V27_SHA"
             echo "experiment branch commit: $GITHUB_SHA"
             echo "bytes: $(stat -c%s "$APK")"
-            echo "renderer patch sha256: $(sha256sum "$RUNNER_TEMP/renderer.patch" | cut -d' ' -f1)"
+            echo "diagnostic patch sha256: $(sha256sum "$RUNNER_TEMP/diagnostic.patch" | cut -d' ' -f1)"
             echo "apk sha256: $(sha256sum "$APK" | cut -d' ' -f1)"
-            echo 'Only Jump Force is included; the alias experiment defaults off.'
+            echo 'Only Jump Force is included; alias sync and texture diagnostics default off.'
             echo 'Debug signed; not signed with the release key.'
             cat "$RUNNER_TEMP/signature.txt"
           } | tee "$RUNNER_TEMP/deliver/BUILD-INFO.txt" >> "$GITHUB_STEP_SUMMARY"
@@ -128,7 +133,7 @@ jobs:
       - name: Upload experimental APK
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: peanuts-jf-alias-test
+          name: peanuts-jf-lighting-diagnostic
           path: ${{ runner.temp }}/deliver/
           if-no-files-found: error
           retention-days: 14
