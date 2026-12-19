@@ -124,6 +124,7 @@ jobs:
             echo 'Debug signed; not signed with the release key.'
             cat "$RUNNER_TEMP/signature.txt"
           } | tee "$RUNNER_TEMP/deliver/BUILD-INFO.txt" >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=Verified experimental APK::package=$PACKAGE; bytes=$(stat -c%s "$APK"); sha256=$(sha256sum "$APK" | cut -d' ' -f1); v2.7=$V27_SHA; experiment=$GITHUB_SHA"
       - name: Upload experimental APK
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
