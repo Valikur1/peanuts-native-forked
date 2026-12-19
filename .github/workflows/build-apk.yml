@@ -1,0 +1,133 @@
+# Experimental, manually dispatched Jump Force build. This file exists on the
+# experiment branch only; it does not build or sign an update to the fork app.
+name: build-apk
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  jump-force-alias-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      NDK_VERSION: '28.2.13676358'
+      V27_SHA: '4c99eb82e7273b929421b70c35b78de11495bb06'
+      EXPERIMENT_BASE: 'a5ff1590ba4fad0fc6ee1cd441515acfa7c36e8c'
+    steps:
+      - name: Check out the experiment branch
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Keep the branch checkout intact. This second, isolated source directory is
+      # the exact v2.7 commit, not a claim that the branch itself is v2.7.
+      - name: Check out the v2.7 build source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: '4c99eb82e7273b929421b70c35b78de11495bb06'
+          path: v27-source
+          persist-credentials: false
+
+      - name: Apply the renderer-only experiment to v2.7
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C v27-source rev-parse HEAD)" = "$V27_SHA"
+          git diff --check "$EXPERIMENT_BASE" "$GITHUB_SHA" -- dm/gfx/vk_android/vka.h dm/gfx/vk_android/vka_draw.c dm/gfx/vk_android/vka_tex.c
+          git diff "$EXPERIMENT_BASE" "$GITHUB_SHA" -- dm/gfx/vk_android/vka.h dm/gfx/vk_android/vka_draw.c dm/gfx/vk_android/vka_tex.c > "$RUNNER_TEMP/renderer.patch"
+          test -s "$RUNNER_TEMP/renderer.patch"
+          patch --directory=v27-source --strip=1 --fuzz=0 --forward --dry-run < "$RUNNER_TEMP/renderer.patch"
+          patch --directory=v27-source --strip=1 --fuzz=0 --forward < "$RUNNER_TEMP/renderer.patch"
+          git -C v27-source diff --check
+          grep -F 'VKA_ENV("DM_VK_ALIAS_SYNC", 0)' v27-source/dm/gfx/vk_android/vka_tex.c
+          test "$(grep -c 'vka_tex_alias_flush(g_cb)' v27-source/dm/gfx/vk_android/vka_draw.c)" = 4
+          test -f v27-source/dm/games/0100183010F12000/game.tsv
+          sha256sum "$RUNNER_TEMP/renderer.patch"
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+      - name: Install Android tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager --install "ndk;$NDK_VERSION" 'cmake;3.22.1' 'platforms;android-36' 'build-tools;36.0.0'
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq zsh ninja-build libdigest-sha-perl > /dev/null
+      - name: Install .NET SDK for the packer
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Build the native on-device packer stage
+        working-directory: v27-source
+        shell: bash
+        env:
+          MSBuildEnableWorkloadResolver: 'false'
+        run: |
+          set -euo pipefail
+          peanuts/scripts/ondevice-stage.sh "$RUNNER_TEMP/nxpack" all
+          test -f "$RUNNER_TEMP/nxpack/stage/lib/libdmsh_xlate.so"
+          test -f "$RUNNER_TEMP/nxpack/stage/python/lib/python3.14/os.py"
+
+      - name: Build the isolated Jump Force APK
+        working-directory: v27-source/android/app
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew assembleDebug --no-daemon --stacktrace \
+            -PnxApp=peanuts -PnxAppId=jfaliastest '-PnxLabel=Peanuts JF Alias Test' \
+            -PnxVersion=2.7.0-jfalias -PnxGames=0100183010F12000 \
+            -PnxGenericHost=true -PnxKits=bundled -PnxPackEngine=native \
+            "-PnxPackStage=$RUNNER_TEMP/nxpack/stage"
+
+      - name: Verify and package the artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t apks < <(find v27-source/android/app/build/outputs/apk -type f -name '*.apk' | sort)
+          test "${#apks[@]}" = 1
+          mkdir -p "$RUNNER_TEMP/deliver"
+          APK="$RUNNER_TEMP/deliver/peanuts-jf-alias-test.apk"
+          cp "${apks[0]}" "$APK"
+          TOOLS="$ANDROID_HOME/build-tools/36.0.0"
+          PACKAGE=$("$TOOLS/aapt" dump badging "$APK" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+          test "$PACKAGE" = dev.nxnative.android.jfaliastest
+          "$TOOLS/apksigner" verify --verbose --print-certs "$APK" > "$RUNNER_TEMP/signature.txt"
+          unzip -p "$APK" assets/pack/tools.zip > "$RUNNER_TEMP/tools.zip"
+          unzip -l "$RUNNER_TEMP/tools.zip" > "$RUNNER_TEMP/tools-list.txt"
+          grep -q 'dm/games/0100183010F12000/game.tsv' "$RUNNER_TEMP/tools-list.txt"
+          unzip -l "$APK" > "$RUNNER_TEMP/apk-list.txt"
+          grep -q 'lib/arm64-v8a/libnxhost.so' "$RUNNER_TEMP/apk-list.txt"
+          grep -q 'lib/arm64-v8a/libnximport.so' "$RUNNER_TEMP/apk-list.txt"
+          unzip -p "$APK" lib/arm64-v8a/libnxhost.so | strings | grep -F 'DM_VK_ALIAS_SYNC' > /dev/null
+          {
+            echo 'EXPERIMENTAL: not a release or a confirmed fix.'
+            echo "package: $PACKAGE"
+            echo "v2.7 source: $V27_SHA"
+            echo "experiment branch commit: $GITHUB_SHA"
+            echo "bytes: $(stat -c%s "$APK")"
+            echo "renderer patch sha256: $(sha256sum "$RUNNER_TEMP/renderer.patch" | cut -d' ' -f1)"
+            echo "apk sha256: $(sha256sum "$APK" | cut -d' ' -f1)"
+            echo 'Only Jump Force is included; the alias experiment defaults off.'
+            echo 'Debug signed; not signed with the release key.'
+            cat "$RUNNER_TEMP/signature.txt"
+          } | tee "$RUNNER_TEMP/deliver/BUILD-INFO.txt" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload experimental APK
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: peanuts-jf-alias-test
+          path: ${{ runner.temp }}/deliver/
+          if-no-files-found: error
+          retention-days: 14
