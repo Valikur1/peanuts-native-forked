@@ -483,7 +483,6 @@ void vka_rp_end(void) {
     vka_tf_flush(g_cb);  // PEANUTS: what the pass's draws captured by transform feedback: copied into the game's buffers (vka_tf.c)
     R.on = 0; R.dloop = 0; vka_tex_feedback(NULL, NULL, 0);   // PEANUTS: R.dloop
     if (vka_nan_on()) vka_nan_pass(g_cb, R.cim, R.clv, R.cl0, R.nci);
-    vka_tex_alias_flush(g_cb);   // Experimental: synchronize queued linear aliases after the pass.
 }
 static void rt_peek(const char *what, int i, const tex_t *t, const vka_img *im, uint32_t lv, uint32_t l0, uint32_t nl);   // DM_VK_TEX_PEEK
 static void rt_range(const vka_img *im, const view_t *v, int has_v, uint32_t *lv, uint32_t *l0, uint32_t *nl);
@@ -687,7 +686,6 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
         vka_rp_end();
     }   // PEANUTS(upstream-candidate): different targets or image-only store-op boundary ends the pass at its draw
     if (PC.n && !rt_same(rt, has_rt, &PC.rt, 1)) pc_flush();                             // clears of other targets: done before
-    vka_tex_alias_flush(g_cb);   // Experimental: copies and clears before this pass.
     // PEANUTS begin: the targets at one scale before the pass is laid out over them (DM_RES_SCALE)
     int rs = vka_rs_on() ? vka_rp_rs(rt, has_rt) : 0;
     if (rs < 0) { vka_rs_st.skip++; return 0; }
@@ -1937,7 +1935,11 @@ static int stage_writes(const vka_dstate *d, int st, const vka_shader *sh, const
                     // it is not read through the CPU's bytes while the work that stores into it is not done (vka_tbuf.h vka_tbuf_sb_tb). On for every game: the bytes
                     // the CPU sees there are the frame before's, or leftover memory, until that work is done. Until this was the default, the profile key sb_gw turned it
                     // on per game (Hyrule Warriors: Age of Calamity, Fire Emblem: Three Houses); it no longer changes anything. DM_VK_SB_GW=0 turns it off (diagnostic)
-                    if (vka_tbuf_sb_tb(r[i].size, VKA_ENV("DM_VK_SB_GW", 1))) vka_tex_gw_tbuf(r[i].addr, bi->range); else vka_tex_gw_opaque(r[i].addr, bi->range);
+                    // PEANUTS: DM_VK_SB_UNBOUNDED widens the Vulkan descriptor to the whole placed run for shader access; track writes over the declared size
+                    // (clamped to bi->range) so unrelated CPU-backed textures later in the pool are not re-uploaded every frame (igawa6#2614, #2703, #2715, #2808).
+                    // An unsized buffer (r[i].size == 0) still tracks the full bound range as an opaque write.
+                    uint64_t gw_bytes = r[i].size && r[i].size < bi->range ? r[i].size : bi->range;
+                    if (vka_tbuf_sb_tb(r[i].size, VKA_ENV("DM_VK_SB_GW", 1))) vka_tex_gw_tbuf(r[i].addr, gw_bytes); else vka_tex_gw_opaque(r[i].addr, gw_bytes);
                 }
                 if (ok && storage) sb_peek_note(sh->key, st, &r[i]);
                 if (ok && !storage) ub_peek_note(sh->key, st, &r[i]);
@@ -3168,8 +3170,9 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
             if (k == ns && ns < 256) { seen[ns][0] = a; seen[ns++][1] = b;
                 VLOG("mesh draw: task %016llx mesh %016llx pixel %016llx, %s %d workgroups%s", sh[6] ? (unsigned long long)sh[6]->key : 0ull, (unsigned long long)a, (unsigned long long)b,
                      dw->ind ? "indirect" : "direct", dw->count, (sh[7]->e->flags & DMSH_VK_F_MESH_PRIM) ? ", per-primitive outputs" : ""); } }
-        { const char *sk = getenv("DM_VK_DRAW_SKIP_KEY"); char hex[17]; snprintf(hex, sizeof hex, "%016llx", (unsigned long long)sh[7]->key);
-          if (sk && *sk && strstr(sk, hex)) { g_skipped++; return; } }
+        { const char *sk = getenv("DM_VK_DRAW_SKIP_KEY");
+          if (sk && *sk) { char hex[17]; snprintf(hex, sizeof hex, "%016llx", (unsigned long long)sh[7]->key);
+              if (strstr(sk, hex)) { g_skipped++; return; } } }
         { int c = mesh_cut(d, rt, has_rt, sh[7]->key, dw->ind, sh[1]);   // profile mesh_prepass_cut (a workaround)
           if (c < 0) { prepass_side(d, rt, has_rt, sc, has_sc, dw, sh); g_skipped++; return; }
           eq_relax = c == 1 || (c >= 2 && !prepass_draw(d, rt, has_rt, sc, has_sc, dw, c - 2)); }
@@ -4170,7 +4173,6 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
     if (!g_cb || !draws_on() || !statics()) { g_skipped++; return; }
     if (!d->inited) vka_dstate_reset(d);
     vka_rp_end();
-    vka_tex_alias_flush(g_cb);   // Experimental: make earlier alias writes visible to the dispatch.
     vka_shader *sh[VKA_NSTAGE] = {0}; unsigned bad = 0;
     if (!resolve(d->cprog, 5, &sh[5], &bad)) SKIP("dispatch skipped: no shader library");
     if (bad) { g_skipped++; g_skip_dev[VKS_SHADER]++; return; }
@@ -4301,12 +4303,19 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
     // DM_VK_DISPATCH_LOG=1: one line per dispatch (its index in the submission's run of dispatches since the last log reset, key, groups, workgroup, shared memory, flags);
     // DM_VK_DISPATCH_SKIP=<from>[,<to>]: dispatches from..to (default: to the end) are recorded without their vkCmdDispatch, to find the one that writes a wrong picture
     uint64_t vka_frame(void); static unsigned long long nd; static uint64_t fr = ~0ull; static int lg; if (vka_frame() != fr) { fr = vka_frame(); lg = (int)VKA_ENV("DM_VK_DISPATCH_LOG", 0); nd = 0; }
-    unsigned long long di = nd++; const char *sk = getenv("DM_VK_DISPATCH_SKIP"); int skip = 0;
+    unsigned long long di = nd++; int skip = 0;
+    // Remember only that both diagnostics are absent. A live switch change invalidates that answer, and no getenv pointer survives the dispatch.
+    static _Atomic uint32_t empty_gen;
+    uint32_t gen = atomic_load_explicit(&vka_env_gen, memory_order_relaxed);
+    const char *sk = NULL, *sks = NULL;
+    if (atomic_load_explicit(&empty_gen, memory_order_relaxed) != gen) {
+        sk = getenv("DM_VK_DISPATCH_SKIP"); sks = getenv("DM_VK_DISPATCH_SKIP_KEY");
+        if (!sk && !sks) atomic_store_explicit(&empty_gen, gen, memory_order_relaxed);
+    }
     if (sk && *sk) { char *e; unsigned long long a = strtoull(sk, &e, 10), b = *e == ',' ? strtoull(e + 1, NULL, 10) : ~0ull; skip = di >= a && di <= b; }
     if (!skip && VKA_ENV("DM_VK_SKIP_NDVE", 1) && vka_is_ndve_key(sh[5]->key)) skip = 1;
     if (!skip && bisect_drop(sh)) skip = 1;
     // DM_VK_DISPATCH_SKIP_KEY=<hex key>[,…]: the dispatches of those compute shaders are recorded without their vkCmdDispatch (by shader instead of by index)
-    const char *sks = getenv("DM_VK_DISPATCH_SKIP_KEY");
     for (const char *p = sks; !skip && p && *p;) { char *e; unsigned long long k = strtoull(p, &e, 16); if (e == p) break; skip = k == sh[5]->key; p = *e == ',' ? e + 1 : e; }
     if (lg) VLOG("dispatch %llu: %016llx groups %d,%d,%d%s local %u,%u,%u shared %u flags %#x%s", di, (unsigned long long)sh[5]->key, dp->x, dp->y, dp->z, dp->ind ? " (indirect)" : "",
                  sh[5]->e->local[0], sh[5]->e->local[1], sh[5]->e->local[2], sh[5]->e->shared, sh[5]->e->flags, skip ? " SKIPPED" : "");
@@ -4326,7 +4335,6 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
         VkCommandBuffer was = atomic_exchange(&vka_disp_pend, g_cb);
         if (was == g_cb) g_disp_saved++;   // the one the dispatch before this one left: never recorded
     }
-    vka_tex_alias_flush(g_cb);   // Experimental: propagate the dispatch's image writes.
     vka_rw_point(g_cb, 'd', sh[5]->key, 0, 0);
     if (vka_nan_on()) {   // DM_VK_NANSCAN: the storage images this dispatch wrote
         vka_img *ims[32]; int m = 0;

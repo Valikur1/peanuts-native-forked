@@ -16,3 +16,14 @@ HANDOFF*.md
 ONDEVICE*.md
 STUTTER-TEST*.md
 *.internal.md
+
+# Large binaries live in Google Drive, never in the repo
+*.apk
+google_drive/
+keys/
+
+# PEANUTS: the fork's private key, in any form. It belongs in a repository secret, never in the
+# tree: a key committed once is in the history for good, even after the file is deleted.
+FORK-KEY-ONELINE.txt
+google_drive/key/*.key
+google_drive/key/*.p12

@@ -1,0 +1,50 @@
+# Game profile of Doraemon Story of Seasons - Friends of the Great Kingdom (Switch, US/EU release 01008EE0177A8000).
+# Adapted from the JP 1.3.0 profile (dm/games/01009B50139A8000, PR #1742) for the fork's Android kits: the memory fix is engine-level.
+# Shader tables ship here (PR #1742's, region-agnostic: the US split found the same 5,573 shaders,
+# 61 facts and 2,755 pairs on-device). shader_versions = the updates the shipped tables cover;
+# other builds (1.1.2) derive their tables at pack time.
+
+# ---- Identity ----
+title_id	01008EE0177A8000
+program_id	01008EE0177A8000
+
+# ---- App ----
+name	Doraemon Story of Seasons - Friends of the Great Kingdom
+ipa	01008ee0177a8000.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+# v458752 (1.3.0) is the build PR #1742 validated (JP 01009B50139A8000); v262144 (1.1.2) is this release's earlier update.
+# No main= field on either row: the version-only registration matches any module build and shows the version as
+# recommended. (The zero-token form main=0000000000000000 is a literal that matches nothing and gates as untested.)
+# Real module IDs (main 885273c49ea2d61c... on v458752) can be pinned from a successful build's log later.
+build	v458752	1.3.0
+build	v262144	1.1.2
+package	v458752
+shader_versions	v458752
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	Data/StreamingAssets/BGM/BGM.awb
+zip_store	.assets:.awb:.bundle:.dat:.json:.ress:.usm
+
+# ---- Memory ----
+# From the JP 1.3.0 profile (PR #1742, validated on AYN Thor / Adreno 740): the first scene load crossed 5.25 GiB of
+# virtual alias space, and New Game crashed Unity's loading thread at the survey's 4.375 GiB alias. Reserve 8 GiB with
+# a 7.375 GiB alias region: only virtual space changes; the physical application pool stays at 0xcd500000.
+mem_reserve	0x200000000
+mem_alias	0x1d8000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+sys_resource	0x1000000
+
+# ---- Frame pacing ----
+# Keep the original cap by default, with optional elapsed-time 60 fps (PR #1742 measured 33.36 ms and 16.68 ms medians).
+present_interval	display
+fps_limit	30
+fps_modes	30,60
+
+# ---- Shader split ----
+shader_groups	/Data/=data
+shader_note	Doraemon Story of Seasons - Friends of the Great Kingdom shaders

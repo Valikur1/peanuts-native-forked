@@ -476,6 +476,10 @@ Everyone who brought code, games and tools to Peanuts Native, with what they mad
 
 - **App:** Kingdom Hearts HD 1.5+2.5 ReMIX on the phone: a card for each game of a .nup of several games, and the phone builds a collection's games from a .nup or from its NSP. (#2626, #2683)
 
+### [0ore](https://github.com/0ore)
+
+- **Brought to Peanuts Native:** JUMP FORCE - Deluxe Edition
+
 ## Features
 
 | Feature | What it is | Made by | Pull requests |

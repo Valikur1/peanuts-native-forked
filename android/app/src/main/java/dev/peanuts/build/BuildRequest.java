@@ -14,7 +14,7 @@ public final class BuildRequest {
     public List<File> dlcs = new ArrayList<>();
     /** What goes in from these files (issue #867): which update, and which DLC stay out */
     public FileChoice take = FileChoice.ALL;
-    /** The library root (the game folder from setup); an imported .nup goes to &lt;gameDir&gt;/&lt;Name&gt;/&lt;Name&gt;.nup */
+    /** The library root (the game folder from setup); an imported .nup goes to &lt;gameDir&gt;/&lt;TITLE ID&gt;/&lt;Name&gt;.nup */
     public File gameDir;
     /** The game's explicit Build destination, or null to use the existing automatic placement. */
     public String buildDestination;
@@ -59,12 +59,47 @@ public final class BuildRequest {
         return new ArrayList<>(l);
     }
 
-    /** The name as a file and folder name: <Name>.nup inside <Name>/ */
+    /**
+     * The folder a game's files go in: the title ID, always — {@code <game folder>/<TITLE ID>/}.
+     *
+     * PEANUTS (owner, 2026-12-13): the folder decides WHERE a game's files are, so it may not depend on anything that can change. It used to be the
+     * game's name, which the app fills from the Library's scan: a game built before it was scanned went to {@code <TITLE ID>/} and, scanned first, to
+     * {@code <Name>/} — two full copies of one game (6 GB for NEO), with whichever the game page found deciding what played. A title ID cannot change.
+     */
+    String folderName() {
+        return titleId == null ? "" : titleId.toUpperCase(java.util.Locale.ROOT);
+    }
+
+    /**
+     * The .nup's file name: the game's name, so the file a player sees is the game's ({@code <TITLE ID>/<Name>.nup}) — the naming a build always used,
+     * under a folder that no longer moves.
+     *
+     * The name may be empty (a dump built before the Library scanned it). That no longer matters: the folder is the title ID, and a .nup already in a
+     * game's folder is that game's whatever it is called (BuildService.importPath), so the next build of the game reuses it instead of importing a
+     * second copy under another name.
+     */
     String fileName() {
         String n = name == null || name.trim().isEmpty() ? titleId : name.trim();
         n = n.replaceAll("[\\\\/:*?\"<>|\\x00-\\x1f]", "").replaceAll("\\s+", " ").trim();
         if (n.isEmpty()) n = titleId;
         return n.length() > 80 ? n.substring(0, 80).trim() : n;
+    }
+
+    /**
+     * The .nup a build of this game writes or reuses in its folder: {@code <dir>/<name>.nup}, or one already in dir under another name.
+     *
+     * <p>dir is the game's own folder ({@link #folderName}), so a .nup in it is this game's whatever it is called. A name resolved differently between
+     * two builds is therefore not a second copy: the file that is there is reused. A folder with more than one .nup (only possible from builds made
+     * before the folder became the title ID) keeps the name a build would write now, so a build never guesses between two files.
+     *
+     * <p>Pure, and here rather than in BuildService, so the rule can be run: BuildService cannot be (it is an Android Service).
+     */
+    static File nupIn(File dir, String name) {
+        File out = new File(dir, name + ".nup");
+        if (out.isFile()) return out;
+        File[] fs = dir.listFiles((d, n) -> n.toLowerCase(java.util.Locale.ROOT).endsWith(".nup"));
+        if (fs == null || fs.length != 1) return out;
+        return fs[0].isFile() ? fs[0] : out;
     }
 
     /**

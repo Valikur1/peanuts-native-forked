@@ -19,6 +19,7 @@
 #include "nvn_pace.h"
 #include "nvn_fstep.h"
 #include "nvn_timestamp.h"
+#include "nvn_gpu_ts.h"   // PEANUTS: nvn_report_value_ts (DM_NVN_REPORT_VALUE_TS)
 #include "../../host/front.h"
 #include "nvn_dirty.h"
 #include "nvn_progkeys.h"   // PEANUTS(upstream-candidate): program keys by serial
@@ -1828,13 +1829,14 @@ static uint64_t copy_span(const NVNcommandBuffer *c, const NVNtexture *t, const 
 // PEANUTS end
 // PEANUTS(upstream-candidate): LEGO CITY UNDERCOVER moves texture storage with GPU buffer copies, so a buffer -> texture copy is mirrored into the texture's storage on the GPU (vka_tex.c
 // vka_tex_b2t_mirror, DM_VK_B2T_MIRROR). A lazily placed pool (vka_mem.c) places only what a command names, and the copy names its source buffer alone: the destination's storage is asked for
-// here, in one piece (mtl_pool_need joins parts), so the replay finds it placed. Only for what the mirror takes (block-linear, 2D-like, CPU-accessible pool); a no-op on the Metal host
+// here, in one piece (mtl_pool_need joins parts), so the replay finds it placed. Only for what the mirror takes (block-linear, 2D-like or 3D, CPU-accessible pool); a no-op on the Metal host
+__attribute__((weak)) int nvn_b2t_volume(void) { return 0; }
 static void b2t_need(const tex_t *o) {
     static int on = -1;
     if (on < 0) { const char *e = getenv("DM_VK_B2T_MIRROR"); on = e && *e ? atoi(e) != 0 : 1; }
     if (!on || !o || !o->mem || !o->pool || !o->L.size || o->d.samples > 1 || (o->pool->flags & (NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS | NVN_MEMORY_POOL_FLAGS_VIRTUAL))
         || (o->d.flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET | NVN_TEXTURE_FLAGS_SPARSE | NVN_TEXTURE_FLAGS_COMPRESSIBLE | NVN_TEXTURE_FLAGS_IMAGE))
-        || (o->d.target != NVN_TEXTURE_TARGET_2D && o->d.target != NVN_TEXTURE_TARGET_2D_ARRAY && o->d.target != NVN_TEXTURE_TARGET_CUBEMAP && o->d.target != NVN_TEXTURE_TARGET_CUBEMAP_ARRAY)) return;
+        || ((o->d.target != NVN_TEXTURE_TARGET_3D || !nvn_b2t_volume()) && o->d.target != NVN_TEXTURE_TARGET_2D && o->d.target != NVN_TEXTURE_TARGET_2D_ARRAY && o->d.target != NVN_TEXTURE_TARGET_CUBEMAP && o->d.target != NVN_TEXTURE_TARGET_CUBEMAP_ARRAY)) return;
     mtl_pool_need(o->mem, o->L.size, "the storage of a buffer -> texture copy's destination");
 }
 NVN(nvnCommandBufferCopyBufferToTexture, void, NVNcommandBuffer *c, NVNbufferAddress src, const NVNtexture *t, const NVNtextureView *v,
@@ -3567,6 +3569,10 @@ NVN(nvnCommandBufferWaitEvent, void, NVNcommandBuffer *c, const NVNevent *e, NVN
 NVN(nvnCommandBufferWaitSync, void, NVNcommandBuffer *c, const NVNsync *s) { *REC(c, OP_WAIT_SYNC, p_wait_sync) = (p_wait_sync){(const sync_t *)s}; }
 // GPU value write: ReportValue = write a 32-bit value to the address when this point is reached (the replay layer's event write, applied on completion)
 NVN(nvnCommandBufferReportValue, void, NVNcommandBuffer *c, uint32_t v, NVNbufferAddress a) {
+    // PEANUTS: DM_NVN_REPORT_VALUE_TS=1 (off by default; nvn_gpu_ts.h): a 16-byte report, the GPU time at +8 under the value at +0, for a game that times its GPU work
+    // from +8 of two value reports. A timestamp counter report at the same address first, then the value written over its +0 (both replays apply them in order)
+    static int rvts = -1; if (rvts < 0) { rvts = nvn_report_value_ts(getenv("DM_NVN_REPORT_VALUE_TS")); if (rvts) LOG("[nvn] value reports carry the GPU time at +8 (DM_NVN_REPORT_VALUE_TS)"); }
+    if (rvts) h_nvnCommandBufferReportCounter(c, NVN_COUNTER_TYPE_TIMESTAMP, a);
     shp_bind(SHK_REPORT, a, 4);
     uint8_t *p = cmd_alloc(CB(c), 24); put_hdr(p, OP_SIGNAL_EVENT, 24);
     volatile uint32_t *val = (volatile uint32_t *)(uintptr_t)a; uint32_t mm = NVN_EVENT_SIGNAL_MODE_WRITE;

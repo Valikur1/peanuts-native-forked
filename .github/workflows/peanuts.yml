@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write   # PEANUTS: a failing check comments on its commit (blob.core.windows.net is out of a build agent's reach; build-apk.yml does the same)
 
 concurrency:
   group: peanuts-${{ github.event.pull_request.number || github.ref }}
@@ -39,12 +39,35 @@ jobs:
       - name: Tests (peanuts/tests)
         run: |
           fail=0
+          : > "$RUNNER_TEMP/failed.txt"
           for t in peanuts/tests/test_*.py; do
             echo "::group::$t"
-            python "$t" || fail=1
+            if ! python "$t"; then
+              fail=1
+              echo "$t" >> "$RUNNER_TEMP/failed.txt"
+            fi
             echo "::endgroup::"
           done
           exit $fail
+      # PEANUTS: a failure's own words, in the one channel a build agent can read here (it cannot download Actions logs, but it can read commit
+      # comments: the same reason build-apk.yml reports through them). Each failing test's last lines say which assertion broke.
+      - name: Say which tests failed, in the commit comment
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          f="$RUNNER_TEMP/failed.txt"
+          [ -s "$f" ] || exit 0
+          body="$RUNNER_TEMP/body.md"
+          { echo "**Tests (peanuts/tests) failed** on ${{ github.sha }}"; echo; } > "$body"
+          while read -r t; do
+            { echo "### \`$t\`"; echo '```'
+              python "$t" 2>&1 | grep -E '^(FAIL|ERROR): |^(FAILED|OK)' | head -20
+              echo '```' ; } >> "$body"
+          done < "$f"
+          # the replayed tests fail again by design: this step's job is the comment, not the exit code
+          gh api "repos/${{ github.repository }}/commits/${{ github.sha }}/comments" -f body="$(cat "$body")" > /dev/null
+          echo "commented on ${{ github.sha }}"; exit 0
       # PEANUTS: the importer's own C tests (ctest), ncz_test (.nsz / .xcz, issue #149) among them; they need cmake, a C compiler and zlib, which the runner has
       - name: Importer tests (dm/peanuts/import, no game data)
         run: |

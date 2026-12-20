@@ -524,17 +524,6 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
      * (&lt;app files&gt;/save/&lt;id&gt;, "migrated"), else from &lt;Switch2 root&gt;/save-seed/&lt;id&gt; (seeded). Falls back to that private folder.
      */
     private File saveDir(File files, File game, String id) throws IOException {
-        // This diagnostic package must never fall back to a shared or migrated save.
-        if ("dev.nxnative.android.jflightdiag".equals(getPackageName())) {
-            if (files == null) throw new IOException("diagnostic app storage is unavailable");
-            File dir = new File(files, "saves/" + id);
-            holdLock(dir);
-            if (SaveStore.recoverLocked(dir)) saveNote = "an interrupted diagnostic save restore was finished";
-            String users = UserSaveDirs.recoverUsers(dir); if (users != null) saveNote = users;
-            if ((!dir.isDirectory() && !dir.mkdirs()) || !dir.canWrite()) throw new IOException("cannot create diagnostic save folder " + dir);
-            saveHow = "isolated diagnostic save";
-            return dir;
-        }
         File priv = new File(files, "save/" + id);
         String chosen = Prefs.folder(this, "save_" + id);   // the user's pick (Folders…): used as it is, never migrated into or seeded (the launcher asked about copying)
         // PEANUTS: the saves folder of Settings › Library, set but out of reach (no All files access, the folder gone, or this game's folder in it gone once it
@@ -725,6 +714,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         // PEANUTS: DM_VK_TU_FLUSHALL=1 (a game option) is TU_DEBUG=flushall, added here with the option's line: Turnip reads TU_DEBUG once, at the process's first Vulkan
         // device (the readiness check's), so a setenv in the host comes too late; a TU_DEBUG line of env.txt or the game's settings comes later and wins
         if (env.contains("DM_VK_TU_FLUSHALL=1")) env.add("TU_DEBUG=flushall");
+        // PEANUTS: DM_VK_IR3_NOPREAMBLE=1 (a game option) is IR3_SHADER_DEBUG=nopreamble for the same reason: Turnip's shader compiler reads it once, at its first device
+        if (env.contains("DM_VK_IR3_NOPREAMBLE=1")) env.add("IR3_SHADER_DEBUG=nopreamble");
         Lsfg.env(this, id, env);   // frame generation: the user's Lossless.dll and the settings (on / off: the game's own, else Settings')
         GameUpscaler.env(this, id, env);   // the Upscaler (Game settings, the in-game panel): the game's own upscaler and the present's scaling
         env.add(CrtFilter.line(this, id));   // PEANUTS: the CRT filter (Settings › Display, Game settings, the in-game panel; CrtFilter)
@@ -1059,10 +1050,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             // its temp, logs and host are its own. So every start of it (the card's edition switch, a frontend, a shortcut) plays the same save
             String saveId = pack.application.isEmpty() ? id : pack.application;
             File save = dev.peanuts.build.ShaderCapture.save(this);   // PEANUTS: a preparation boot never opens the player's save
-            if (save == null) {
-                save = saveDir(files, game, saveId);
-                if (!"dev.nxnative.android.jflightdiag".equals(getPackageName())) beforeNewBuild(save, game, id, saveId, packDir);
-            }   // PEANUTS: beforeNewBuild (#514); no shared backup for the isolated diagnostic package
+            if (save == null) { save = saveDir(files, game, saveId); beforeNewBuild(save, game, id, saveId, packDir); }   // PEANUTS: beforeNewBuild (#514)
             SaveGuard.start(this);   // the quick menu's Save guard watches the save from its lock on (the Peanuts tab; none for a preparation boot)
             File temp = mkdirs(new File(files, "temp/" + id)), root = mkdirs(new File(files, "root"));   // PEANUTS: save is chosen above
             // The DLC links live in internal app storage: the external files folder is shared storage (FUSE), which refuses symbolic links (errno not yet confirmed on a phone; a refused link is now a [RED] line), so

@@ -137,19 +137,22 @@ class IoStore(unittest.TestCase):
             self.run_job()
 
     def test_encrypted_group_is_refused_before_data_read(self):
+        """PEANUTS: an encrypted container no key opens leaves its own shaders out instead of ending the tool, and nothing is decrypted with a dummy key (uepak.TocKeyless).
+        DRAGON QUEST MONSTERS: The Withered World ended a whole split with code 1 here; the rest of a game's libraries must still build."""
         raw = b'LSLG-encrypted'
         container(self.romfs, 'Game.utoc', [(GROUP, raw)], encrypted=True)
         container(self.romfs, 'Game_0_P.utoc', [(LIB, library([(GROUP, raw, raw)]))])
         with patch.object(uepak, 'aes_decrypt', side_effect=AssertionError('must not decrypt with a dummy key')) as aes:
-            with self.assertRaisesRegex(ValueError, 'Game.utoc:.*encrypted.*no key'):
-                self.run_job()
+            entries, _ = self.run_job()          # the run finishes, one library short
+            self.assertEqual(entries, [])
             aes.assert_not_called()
 
-    def test_encrypted_library_is_detected_but_refused_on_read(self):
+    def test_encrypted_library_is_detected_but_left_out_when_keyless(self):
+        """PEANUTS: the container is still found (io_shader_tocs reads TOC metadata without a key), and its library is left out with a [RED] line, not a failed build."""
         container(self.romfs, 'Game.utoc', [(LIB, library([]))], encrypted=True)
         self.assertEqual(uepak.io_shader_tocs(str(self.romfs)), [str(self.romfs / 'Game.utoc')])
-        with self.assertRaisesRegex(ValueError, 'Game.utoc:.*encrypted.*no key'):
-            self.run_job()
+        entries, _ = self.run_job()
+        self.assertEqual(entries, [])            # no archive came out of it
 
     def test_superseded_encrypted_library_is_not_read(self):
         raw = b'LSLG-patch'

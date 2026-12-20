@@ -18,7 +18,7 @@ class SplitOutputs(unittest.TestCase):
     def test_marker(self):
         tmp = Path(tempfile.mkdtemp(prefix='outputs_'))
         try:
-            classes = tmp / 'classes'
+            classes = tmp / 'classes'; classes.mkdir()
             subprocess.run(['javac', '-d', str(classes), str(SRC), str(TEST)], check=True)
             work = tmp / 'work'; work.mkdir()
             r = subprocess.run(['java', '-cp', str(classes), 'dev.nxnative.android.OutputsJvmTest', str(work)], capture_output=True, text=True)
@@ -34,8 +34,18 @@ class NoFolderRename(unittest.TestCase):
         s = PACK_SERVICE.read_text(encoding='utf-8')
         self.assertIn('Outputs.begin(split)', s)
         self.assertIn('Outputs.finish(split)', s)
-        self.assertIn('Outputs.complete(split)', s)
+        self.assertIn('if (!j.splitComplete())', s)
         self.assertNotIn('Files.move(', s)
+
+    def test_dlc_discovery_wired(self):
+        s = PACK_SERVICE.read_text(encoding='utf-8')
+        split = s[s.index('case "split":'):s.index('case "shaders":')]
+        self.assertIn('NspDirect.isDirect(dump)', split)
+        self.assertIn('NspDirect.pythonAocPaths(dump)', split)
+        self.assertIn('argv[argv.length - 2] = "--dump"', split)
+        self.assertIn('argv[argv.length - 1] = dump.getPath()', split)
+        self.assertIn('boolean staleSplit = j.staleSplit()', s)
+        self.assertIn('if (staleSplit || j.apkChanged())', s)
 
 
 class OutputsThatWent(unittest.TestCase):

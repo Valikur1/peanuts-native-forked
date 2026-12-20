@@ -11,7 +11,6 @@
 // the completion thread logs one `tex stats:` line per texture and layer: to see which input of a lit material is zero (missing light) without a capture. The encoder thread
 // is off while it is set (the scans record on the replay thread). DM_VK_TEX_STATS_LINES (live, default 200) bounds the value lines; each texture's description line (with the fragment key) is logged once a value; a new value starts again
 // DM_VK_TEX_STATS_DRAWS=<n> (live, default 1): the first n draws of each frame with such a fragment shader are scanned, not only the first.
-// DM_VK_TEX_STATS_EVERY=<n> (live, default 1): leave at least n frames between sampled frames for each shader; bounds long unattended comparison runs.
 // DM_VK_TEX_STATS_TABLE=<sb>,<base ub>:<word>,<bias ub>:<word>,<index ub>:<word>[/<word>…],<offset>[/<offset>…] (live): also the bindless textures the draw reads through
 // a record table in a storage buffer, as agl / gsys lit materials do (Zelda: Ocarina of Time's 1e4d2630d24846d0: its lightmap and baked-occlusion handles). Per index word v
 // (a fragment-stage uniform word: a guest uniform buffer, or a driver segment such as c0, read as vka_drv_fill writes it): the record is ((v & 0xFFFFF) + bias) << 5 bytes into the table when (v & 0xC0000000) == 0x80000000, else record 0 (the shader's
@@ -174,17 +173,12 @@ int vka_texstats_on(void) {
     }
     return g_ts_n > 0 && V.push_desc;
 }
-// DM_VK_TEX_STATS: 1 = this draw's fragment shader is one, the sampled-frame quota permits it, and lines are left.
+// DM_VK_TEX_STATS: 1 = this draw's fragment shader is one, its first draw this frame, and lines are left (the caller ends the pass and calls vka_nan_inputs)
 int vka_texstats_probe(uint64_t fs) {
     if (!vka_texstats_on() || vka_enc_on() || atomic_load(&g_ts_lines) >= VKA_ENV("DM_VK_TEX_STATS_LINES", 200)) return 0;
     static uint32_t ndr[NKEY];   // DM_VK_TEX_STATS_DRAWS (live, default 1): draws of this fragment shader scanned this frame so far
     for (int i = 0; i < g_ts_n; i++) if (g_ts_keys[i] == fs) {
-        uint64_t frame = vka_frame();
-        if (g_ts_last[i] != frame) {
-            int every = VKA_ENV("DM_VK_TEX_STATS_EVERY", 1); if (every < 1) every = 1;
-            if (g_ts_last[i] != UINT64_MAX && frame > g_ts_last[i] && frame - g_ts_last[i] < (uint64_t)every) return 0;
-            g_ts_last[i] = frame; ndr[i] = 0;
-        }
+        if (g_ts_last[i] != vka_frame()) { g_ts_last[i] = vka_frame(); ndr[i] = 0; }
         if (ndr[i] >= (uint32_t)VKA_ENV("DM_VK_TEX_STATS_DRAWS", 1)) return 0;
         ndr[i]++; return 1;
     }

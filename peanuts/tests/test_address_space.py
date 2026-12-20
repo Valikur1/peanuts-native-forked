@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 GAME = ROOT / 'dm/games/game.py'
 GEN = ROOT / 'dm/peanuts/profile/gen_runtime_profile.py'
 HOST = ROOT / 'dm/host'
-SET = {t: 39 for t in ('01007E301AA90000', '01005EA01C0FC001', '01005EA01C0FC000', '0100B36008F90000', '010014C011146000', '0100429011144000', '0100317013770000', '0100453019AA8000', '010067300059A000', '01006A800016E000', '010074F013262000', '01003DC0144B6000', '01009B50139A8000', '01008C8012920000', '01006C5015E84000', '010043B013C5C000')}   # title ID: the address_space its profile states
+SET = {t: 39 for t in ('01007E301AA90000', '01005EA01C0FC001', '01005EA01C0FC000', '0100B36008F90000', '010014C011146000', '0100429011144000', '0100317013770000', '0100453019AA8000', '010067300059A000', '01006A800016E000', '010074F013262000', '01003DC0144B6000', '01009B50139A8000', '01008C8012920000', '01006C5015E84000', '010043B013C5C000', '010060700AC50000', '01006DC010326000', '01002C0008E52000')}   # title ID: the address_space its profile states
 ID = '0100000000F0F000'
 TSV = ('title_id\t' + ID + '\nname\tTest\nprogram_id\t' + ID + '\nmodules\tmain\nromfs_marker\tromfs.img\n'
        'mem_reserve\t0x100000\nmem_alias\t0x100000\nmem_stack\t0x100000\napp_pool\t0x100000\n')
@@ -78,7 +78,7 @@ class RuntimeProfile(unittest.TestCase):   # the generic host's profile.bin carr
         with tempfile.TemporaryDirectory() as d:
             c = Path(d, 'read.c'); c.write_text(READ)
             subprocess.run(['cc', '-std=gnu11', '-Wall', '-Werror', '-I', str(GEN.parent), '-o', str(Path(d, 'read')), str(c)], check=True)
-            for title in sorted(SET)[:1] + ['01007EF00011E000']:   # (Breath of the Wild: a 36-bit NPDM, no row: the profile's alias region)
+            for title in ['01002C0008E52000'] + sorted(SET)[:1] + ['01007EF00011E000']:   # (Breath of the Wild: a 36-bit NPDM, no row: the profile's alias region)
                 out = Path(d, title + '.bin')
                 subprocess.run([sys.executable, str(GEN), 'profile', title, str(out)], check=True, capture_output=True)
                 got = subprocess.run([str(Path(d, 'read')), str(out)], check=True, capture_output=True, text=True).stdout

@@ -53,13 +53,15 @@ class PathList(unittest.TestCase):
         (d / 'exefs').mkdir(); (d / 'exefs' / 'main').write_bytes(b'NSO0' + bytes(0x3c) + BUILD + bytes(0x100 - 0x50))
         return str(d / 'romfs'), str(d / 'exefs' / 'main')
 
-    def split(self, out, *lists):
+    def split(self, out, *lists, extra_env=None):
         out = self.tmp / out
         env = dict(os.environ, DM_GAME=GAME, DM_GAMES_DIR=str(self.tmp / 'profiles'), J='1', DM_SPLIT_SELECTED='0', PYTHONUTF8='1')
         for k in ('DM_SPLIT_RESUME', 'DM_SPLIT_TARGETED', 'DM_SPLIT_FILES'): env.pop(k, None)
+        if extra_env: env.update(extra_env)
         r = subprocess.run([sys.executable, REPO / 'dm/gfx/tools/shader_split.py', *lists[:2], out / 'pkg', *[out / t for t in TABLES], *lists[2:]],
                            capture_output=True, text=True, env=env)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.split_output = r.stdout
         return [l.split('\t')[4] for l in (out / 'shader_map.tsv').read_text(encoding='utf-8').splitlines() if l.startswith(('vs_', 'ps_', 'cs_')) or '.bin\t' in l]
 
     def test_path_list(self):
@@ -85,6 +87,62 @@ class PathList(unittest.TestCase):
         self.assertEqual(len(src), 6)
         self.assertTrue(any(s.startswith('/v65536, update/Shader/s2.bnsh') for s in src), src)
         self.assertTrue(any(s.startswith('/aoc/1/Shader/s3.bnsh') for s in src), src)
+
+    def test_discover_addon_in_folder_and_nup(self):
+        dump = self.tmp / ODD
+        rom, main = self.dump(f'{ODD}/base', 1)
+        tid = int(GAME, 16)
+        npdm = bytearray(0x100)
+        npdm[:4] = b'META'
+        struct.pack_into('<II', npdm, 0x70, 0x80, 0x20)
+        npdm[0x80:0x84] = b'ACI0'
+        struct.pack_into('<Q', npdm, 0x90, tid)
+        (dump / 'base/exefs/main.npdm').write_bytes(npdm)
+        addon = dump / f'dlc/{tid + 0x1007:016X}/0/romfs/Shader'
+        addon.mkdir(parents=True)
+        (addon / 's2.bnsh').write_bytes(bnsh(2))
+        nup = self.tmp / f'{ODD}.nup'
+        r = subprocess.run([sys.executable, REPO / 'dm/tools/nup_pack.py', dump, nup, '--raw'],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        expected = ['/Shader/s1.bnsh'] * 2 + ['/aoc/7/Shader/s2.bnsh'] * 2
+        for kind, args in [('folder', (rom, main, dump)), ('nup', (f'{nup}:base/romfs', f'{nup}:base/exefs/main', nup))]:
+            with self.subTest(kind=kind):
+                romfs, exefs_main, src = args
+                paths = self.split(kind, romfs, exefs_main, '--dump', str(src))
+                self.assertEqual(sorted(s.partition('#')[0] for s in paths), expected)
+        # The on-device build normally uses a profile-targeted split. Its four tables must match the full folder scan.
+        for table in TABLES:
+            shutil.copyfile(self.tmp / 'folder' / table, self.tmp / 'profiles' / GAME / table)
+        for kind, args in [('folder-targeted', (rom, main, dump)), ('nup-targeted', (f'{nup}:base/romfs', f'{nup}:base/exefs/main', nup))]:
+            with self.subTest(kind=kind):
+                romfs, exefs_main, src = args
+                self.split(kind, romfs, exefs_main, '--dump', str(src), extra_env={'DM_SPLIT_TARGETED': '1'})
+                self.assertIn('targeted split:', self.split_output)
+                self.assertNotIn('targeted split: not taken', self.split_output)
+                for table in TABLES:
+                    self.assertEqual((self.tmp / kind / table).read_bytes(), (self.tmp / 'folder' / table).read_bytes(), table)
+
+    def test_discovery_resume_after_addon_changes(self):
+        dump = self.tmp / 'resume dump'
+        rom, main = self.dump('resume dump/base', 1)
+        tid = int(GAME, 16)
+        npdm = bytearray(0x100)
+        npdm[:4] = b'META'
+        struct.pack_into('<II', npdm, 0x70, 0x80, 0x20)
+        npdm[0x80:0x84] = b'ACI0'
+        struct.pack_into('<Q', npdm, 0x90, tid)
+        (dump / 'base/exefs/main.npdm').write_bytes(npdm)
+        env = {'DM_SPLIT_RESUME': str(self.tmp / 'scan-cache')}
+        def run(label):
+            return sorted(s.partition('#')[0] for s in self.split(label, rom, main, '--dump', str(dump), extra_env=env))
+        self.assertEqual(run('base-only'), ['/Shader/s1.bnsh'] * 2)
+        addon = dump / f'dlc/{tid + 0x1007:016X}/0/romfs/Shader'
+        addon.mkdir(parents=True)
+        (addon / 's2.bnsh').write_bytes(bnsh(2))
+        expected = ['/Shader/s1.bnsh'] * 2 + ['/aoc/7/Shader/s2.bnsh'] * 2
+        self.assertEqual(run('addon-added'), expected)
+        self.assertEqual(run('addon-resumed'), expected)
 
 
 if __name__ == '__main__':

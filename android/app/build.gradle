@@ -49,9 +49,38 @@ if (nxMinSdk < 31 || nxMinSdk > 33) throw new GradleException("nxMinSdk must be 
 // PEANUTS end
 def nxAppId = providers.gradleProperty('nxAppId').getOrElse(nxApp)   // PEANUTS: -PnxAppId=<suffix> (with -PnxApp=peanuts) installs a development build beside the Peanuts Native app, with its own data
 if (nxAppId && !(nxAppId ==~ /[a-z][a-z0-9]*/)) throw new GradleException("nxAppId must be lower-case letters and digits, not $nxAppId")   // PEANUTS
+// PEANUTS: -PnxForked=true builds the fork: the app is called "Peanuts Forked" (one word longer than
+// "Peanuts Native", which scripts/package_second_app.py's length-preserving byte patch cannot express)
+// and carries its own version in App Info, so the phone names the build that is on it.
+def nxForked = providers.gradleProperty('nxForked').getOrElse('false') == 'true'
+// PEANUTS: the fork's own version, in the fork's own convention (FORKED-VERSION at the repo root):
+// v<major>.<step>, the step 1..9 and then the major one up (v2.1, ..., v2.9, v3.1, ...). It is what the
+// app shows and what App Info's versionName reads, so the file on the phone names the build that is
+// on the phone. peanuts/VERSION stays the upstream version a fork records what it was made from.
+// The updater compares only X.Y.Z (UpdateCheck.APP), so a two-part fork version never makes the app
+// offer to "update" itself to the upstream build it already carries: pick() drops a version it cannot read.
+def forkedVersionFile = file('../../FORKED-VERSION')
+def forkedVersion = providers.gradleProperty('nxForkedVersion').getOrElse(forkedVersionFile.isFile() ? forkedVersionFile.text.trim() : '')
+if (nxForked && !(forkedVersion ==~ /v\d{1,3}\.[1-9]\d{0,2}/)) throw new GradleException("nxForked needs a version v<major>.<step> (v2.1 ... v2.9, then v3.1): FORKED-VERSION says '$forkedVersion'")
+def nxForkedId = nxForked && nxApp == 'peanuts' ? "Peanuts Forked ${forkedVersion}" : ''
+// The fork's versionName is its own (v2.1), which is what App Info shows; versionCode is what Android
+// compares to decide an update installs over what is there. -PnxVersionCode still overrides both.
+def nxLabelVersion = nxForked ? forkedVersion : nxVersion   // "v2.1", the fork's own convention, as App Info shows it
+// vX.Y takes the same shape as an upstream X.Y.0 (X*10^7 + Y*10^5), so a fork always sits above the
+// 200003 every earlier fork was patched to and rises v2.1 -> v2.9 -> v3.1 with no special case.
+// Written as plain statements, not a closure or a method: `def x = cond ? { ... } : null` gives x
+// the closure itself, and versionCode would be handed that instead of a number.
+if (nxForked && providers.gradleProperty('nxVersionCode').orNull == null) {
+    def fm = forkedVersion =~ /^v(\d{1,3})\.(\d{1,3})$/
+    if (!fm.matches()) throw new GradleException("nxForked: FORKED-VERSION '$forkedVersion' is not v<major>.<step>")
+    int major = fm.group(1) as int
+    int step = fm.group(2) as int
+    if (major > 200 || step > 99) throw new GradleException("nxForked: FORKED-VERSION '$forkedVersion' does not fit a version code (major up to 200, step up to 99)")
+    nxVersionCode = major * 10000000 + step * 100000
+}
 // PEANUTS: the release is "Peanuts Native" without -PnxLabel (0.1.11's first APK said "Banana Native peanuts"); any other build of the app "Peanuts Native dev",
 // one beside it "Peanuts Native <its -PnxAppId>" (-PnxAppId=peanutstest: "Peanuts Native peanutstest"), another test app "Peanuts Native <its -PnxApp>"
-def nxLabel = providers.gradleProperty('nxLabel').getOrElse(nxRelease ? 'Peanuts Native' : nxApp ? "Peanuts Native ${nxAppId == 'peanuts' ? 'dev' : nxAppId}" : '')
+def nxLabel = providers.gradleProperty('nxLabel').getOrElse(nxForked ? 'Peanuts Forked' : nxRelease ? 'Peanuts Native' : nxApp ? "Peanuts Native ${nxAppId == 'peanuts' ? 'dev' : nxAppId}" : '')
 // The build tag the launcher shows over the game and in its main screen, and writes as the first line of each game log: branch@commit[+dirty] (no build time: the commit and the signer identify a build)
 def gitOut = { List<String> a -> try { providers.exec { commandLine(['git'] + a); ignoreExitValue = true }.standardOutput.asText.get().trim() } catch (Exception e) { '' } }
 def commit = gitOut(['rev-parse', '--short=12', 'HEAD'])
@@ -62,7 +91,7 @@ def dirty = gitOut(['status', '--porcelain', '--untracked-files=no']) ? '+dirty'
 // The commit stays in each log's "nxnative <version> (<commit>)" line. Empty for any other app
 def peanutsVersionFile = file('../../peanuts/VERSION')
 def peanutsVersion = providers.gradleProperty('nxVersion').getOrElse(peanutsVersionFile.isFile() ? peanutsVersionFile.text.trim() : '0.0.0')
-def nxPeanutsId = nxApp == 'peanuts' ? "peanuts-native-${peanutsVersion}" + (nxRelease ? '' : '-dev') : ''
+def nxPeanutsId = nxApp == 'peanuts' ? (nxForked ? nxForkedId : "peanuts-native-${peanutsVersion}" + (nxRelease ? '' : '-dev')) : ''
 // Lossless Scaling frame generation (GPL-3.0-or-later, dm/gfx/vk_android/lsfg): in by default, which makes the APK GPL-3.0-or-later; -PnxLsfg=false builds without it (the packer's libdmsh_xlate.so is GPL-3.0-or-later too: android/NOTICE.md)
 def nxLsfg = providers.gradleProperty('nxLsfg').getOrElse('true') != 'false'
 // Preparing the game on the phone (android/ONDEVICE.md): "+ Add game" on a dump without a usable pack offers Prepare, which runs PackService (a foreground service
@@ -470,7 +499,7 @@ android {
         minSdk nxMinSdk   // PEANUTS: 31 (see nxMinSdk above)
         targetSdk 35
         versionCode nxVersionCode
-        versionName nxVersion
+        versionName nxLabelVersion   // PEANUTS: the fork's own (v2.1) when -PnxForked: App Info names the build that is installed
         ndk { abiFilters 'arm64-v8a' }
         // The games this APK runs, with what the launcher needs of their profiles (Profile.java)
         // PEANUTS: one string literal per game, joined when the class loads: one literal of all of them passed javac's 65,535-byte limit for a constant

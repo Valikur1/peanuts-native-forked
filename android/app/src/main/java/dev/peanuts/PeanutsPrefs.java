@@ -173,11 +173,16 @@ public final class PeanutsPrefs {
         return out;
     }
 
-    /** {@code <build folder>/<title ID>/pack}: where a NEW build's pack goes when a build folder is set (AppStorage.pack still prefers an existing pack
-     *  already in the app's own storage, so a build made before the folder was set keeps working from there). null without a build folder, or an invalid titleId. */
+    /**
+     * {@code <build folder>/<TITLE ID>/pack}: where a NEW build's pack goes when a build folder is set — the same folder that holds the
+     * game's .nup ({@code <TITLE ID>/<TITLE ID>.nup}, BuildRequest.fileName), so a game's files are in one place. (AppStorage.pack still
+     * prefers an existing pack already in the app's own storage, so a build made before the folder was set keeps working from there.)
+     * A build with code mods (ModStore.variantId) keeps its own: {@code <TITLE ID>/mod-<hash>/pack}. null without a build folder, or an
+     * invalid titleId.
+     */
     public static File buildPackDir(Context c, String titleId) {
         java.util.regex.Matcher m = VARIANT_ID.matcher(titleId == null ? "" : titleId);
-        if (m.matches()) {   // a build with code mods (ModStore.variantId) stays inside its game's folder: <title ID>/mod-<hash>/pack
+        if (m.matches()) {
             File g = buildGameDir(c, m.group(1));
             return g == null ? null : new File(g, "mod-" + m.group(2).toLowerCase(Locale.ROOT) + "/pack");
         }

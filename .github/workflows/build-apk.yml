@@ -1,139 +1,509 @@
-# Experimental, manually dispatched Jump Force diagnostic. It does not build
-# or sign an update to the fork app or the earlier alias test app.
+# PEANUTS: build the APK on a GitHub-hosted runner, where the Android NDK is available.
+#
+# Why this exists: libnxhost.so / libnxlaunch.so / libnximport.so are native (NDK
+# 28.2.13676358 + CMake), and the machine the fork was being repacked on had no NDK
+# (dl.google.com is unreachable there, and no npm or PyPI package carries one). A
+# GitHub runner downloads the SDK and NDK from dl.google.com normally, so this is the
+# only place the native half can be built.
+#
+# The first run is deliberately a proof, not a product: it builds unmodified `main`
+# and reports whether the native libraries come out at all. Signing, kits and the
+# Python bundling stay undecided until that answer is known.
+#
+# Two facts that shape the job below:
+#   * nxGames lists ~198 titles. With the per-title host (the default) CMake builds one
+#     libnxhost_<ID>.so + libnxlaunch_<ID>.so per game, so an all-titles build without
+#     the generic host is 198 native builds. -PnxGenericHost=true builds one pair.
+#   * -PnxKits=remote needs the generic host and the native pack engine, so
+#     nxGenericHost=true keeps that door open for later.
+#
+# Actions are pinned to commit SHAs, as the repo's other workflows are. The four
+# third-party steps below use version tags; pin them before this becomes a release
+# path (the security rule in CONTRIBUTING.md).
 name: build-apk
 
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: 'one = a single game (fast proof); all = every title in gradle.properties'
+        type: choice
+        options:
+          - one
+          - all
+        default: all
+      title_id:
+        description: 'When mode=one: the title ID to build'
+        required: false
+        default: '01007EF00011E000'
+      app_id:
+        description: 'Package suffix. Empty: the Peanuts app (dev.nxnative.android.peanuts), which REPLACES an installed app of that name only if it was signed with this key. A word ("dev", "test"): installs beside it as dev.nxnative.android.<word> (-PnxAppId), with its own files folder -- use this when Android says "package conflicts with an existing package"'
+        required: false
+        default: ''
+      pack_engine:
+        description: 'fake = simulated packer (proves the native half builds); native = needs a prebuilt stage'
+        type: choice
+        options:
+          - fake
+          - native
+        default: native
+      generic_host:
+        description: 'Build one libnxhost.so for all titles (-PnxGenericHost=true)'
+        type: boolean
+        default: true
+  # PEANUTS: no push trigger. It was here so the workflow could be started by pushing
+  # it -- a workflow_dispatch run needed the file on the default branch, which the fork's
+  # rules did not allow at the time. The file is on main now, so dispatch works and the
+  # push trigger only ever fired by accident: 33 of 40 runs in one day were pushes, and
+  # most were documentation commits that each built a full ~250 MB APK for nothing.
+  #
+  # A build is now started on purpose: the Actions tab's Run workflow button, or
+  # `gh workflow run build-apk.yml --ref <branch>`. If a change to this file needs to
+  # prove itself, use that -- do not reintroduce a catch-all push trigger.
+  push:
+    branches: [main, 'arena/d023eb76-peanuts-native-forked']
+    paths:
+      - '.github/workflows/build-apk.yml'
 
 permissions:
-  contents: read
+  # read for the checkout; write only so a failed stage build can post its own log tail as a
+  # commit comment (see "Build the on-device packer stage": the agent driving this workflow
+  # cannot read Actions step logs, but it can read commit comments).
+  contents: write
+
+concurrency:
+  # A build takes 20-40 minutes and is started by hand; cancelling one because a
+  # later push touched this file throws away the run. Queue instead of cancelling.
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NDK_VERSION: '28.2.13676358'
 
 jobs:
-  jump-force-lighting-diagnostic:
+  apk:
+    name: assembleDebug
+    # 4 cores / 16 GB. The native build is the long pole: 60 min covers a cold CMake
+    # build of one host plus the Java compile and the Python bundling.
     runs-on: ubuntu-24.04
-    timeout-minutes: 100
+    timeout-minutes: 60
     env:
-      NDK_VERSION: '28.2.13676358'
-      V27_SHA: '4c99eb82e7273b929421b70c35b78de11495bb06'
-      EXPERIMENT_BASE: 'a5ff1590ba4fad0fc6ee1cd441515acfa7c36e8c'
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
     steps:
-      - name: Check out the experiment branch
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
-          persist-credentials: false
+          fetch-depth: 0   # build.gradle reads the commit and branch for NX_COMMIT/NX_BRANCH
 
-      # Keep the branch checkout intact. This second, isolated source directory is
-      # the exact v2.7 commit, not a claim that the branch itself is v2.7.
-      - name: Check out the v2.7 build source
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          ref: '4c99eb82e7273b929421b70c35b78de11495bb06'
-          path: v27-source
-          persist-credentials: false
-
-      - name: Apply the isolated diagnostic patch to v2.7
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$(git -C v27-source rev-parse HEAD)" = "$V27_SHA"
-          git diff --check "$EXPERIMENT_BASE" "$GITHUB_SHA" -- dm/gfx/vk_android/vka.h dm/gfx/vk_android/vka_draw.c dm/gfx/vk_android/vka_tex.c dm/gfx/vk_android/vka_nanscan.c android/app/src/main/java/dev/nxnative/android/GameActivity.java
-          git diff "$EXPERIMENT_BASE" "$GITHUB_SHA" -- dm/gfx/vk_android/vka.h dm/gfx/vk_android/vka_draw.c dm/gfx/vk_android/vka_tex.c dm/gfx/vk_android/vka_nanscan.c android/app/src/main/java/dev/nxnative/android/GameActivity.java > "$RUNNER_TEMP/diagnostic.patch"
-          test -s "$RUNNER_TEMP/diagnostic.patch"
-          patch --directory=v27-source --strip=1 --fuzz=0 --forward --dry-run < "$RUNNER_TEMP/diagnostic.patch"
-          patch --directory=v27-source --strip=1 --fuzz=0 --forward < "$RUNNER_TEMP/diagnostic.patch"
-          git -C v27-source diff --check
-          grep -F 'VKA_ENV("DM_VK_ALIAS_SYNC", 0)' v27-source/dm/gfx/vk_android/vka_tex.c
-          grep -F 'DM_VK_TEX_STATS_EVERY' v27-source/dm/gfx/vk_android/vka_nanscan.c
-          grep -F '"dev.nxnative.android.jflightdiag".equals(getPackageName())' v27-source/android/app/src/main/java/dev/nxnative/android/GameActivity.java
-          grep -F 'isolated diagnostic save' v27-source/android/app/src/main/java/dev/nxnative/android/GameActivity.java
-          test "$(grep -c 'vka_tex_alias_flush(g_cb)' v27-source/dm/gfx/vk_android/vka_draw.c)" = 4
-          test -f v27-source/dm/games/0100183010F12000/game.tsv
-          cp dm/tools/tests/test_vk_texstats_interval.py v27-source/dm/tools/tests/
-          python3 v27-source/dm/tools/tests/test_vk_texstats_interval.py
-          sha256sum "$RUNNER_TEMP/diagnostic.patch"
-
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      # The repository's tree needs Python 3.12+: dm/games/game.py uses an f-string with
+      # a backslash inside the expression (line 472), which is a SyntaxError on 3.11 and
+      # earlier. android/environment.yml pins 3.14 for the packer; the native build only
+      # needs the generators (game.py, gen_runtime_profile.py) to run, so 3.12 is the
+      # floor. Pinned explicitly rather than relying on the runner's default.
+      - name: Set up Python
+        uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
         with:
           python-version: '3.12'
-      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+
+      - name: Check the v2.8 Vesperia profile and title list
+        run: |
+          set -euo pipefail
+          test "$(cat FORKED-VERSION)" = v2.8
+          python3 -m unittest peanuts.tests.test_vesperia_profile peanuts.tests.test_address_space dm.tools.tests.test_android_games
+          python3 dm/peanuts/profile/gen_runtime_profile.py check-all
+          sh peanuts/scripts/check-profiles.sh 01002C0008E52000
+          python3 peanuts/scripts/games_catalog.py --check
+
+      # PEANUTS: the fork APK's signing chain needs this. fix_dex_and_sign.py (the v2 signer) and
+      # scripts/check_fork_key.py both import cryptography, and a bare setup-python has no
+      # site-packages of ours: the first run of the fork step died on the import, not on a key.
+      - name: Install the signing chain's Python packages
+        run: python3 -m pip install --disable-pip-version-check --quiet cryptography
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
-      - name: Install Android tools
-        shell: bash
+
+      # Installs the Android command-line tools and SDK and makes sdkmanager available.
+      - name: Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+
+      # AGP would fetch the NDK named in build.gradle by itself; doing it here fails
+      # fast and clearly when the version is not published or the disk is short.
+      - name: Android NDK and CMake
         run: |
           set -euo pipefail
           yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager --install "ndk;$NDK_VERSION" 'cmake;3.22.1' 'platforms;android-36' 'build-tools;36.0.0'
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          sdkmanager --install "ndk;${NDK_VERSION}" "cmake;3.22.1" "build-tools;36.0.0"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+          ls "$ANDROID_HOME/ndk/${NDK_VERSION}" | head
+
+      # PEANUTS: the on-device packer's native stage, built here instead of on a Mac.
+      # build.gradle -PnxPackEngine=native needs <work dir>/stage/lib/{libpython3.14,libnxpack,
+      # libzbicdec,libcra,libdmsh_xlate,libSPIRV-Tools-shared,libdmsh_spvn,libdmsh_rwspin,
+      # libunoodle}.so plus the Python home. android/ondevice/build.sh is zsh + curl +
+      # NDK clang and peanuts/scripts/ondevice-stage.sh wraps it for Linux, so a Linux
+      # runner can make the identical stage; it is cached because it is 15-30 min.
+      - name: Cache the on-device packer stage
+        id: stagecache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/nxpack
+          key: nxpack-stage-${{ env.NDK_VERSION }}-${{ hashFiles('.github/workflows/build-apk.yml', 'android/ondevice/build.sh', 'dm/gfx/tools/dmsh_xlate_android/**', 'dm/gfx/tools/vk_android_spv_native/**', 'dm/tools/rwspin_native/**', 'dm/third_party/ooz/**', 'dm/peanuts/pack_worker/**', 'peanuts/scripts/ondevice-stage.sh') }}
+
+      - name: Install zsh, shasum and the stage's toolchain
+        if: steps.stagecache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y -qq zsh ninja-build libdigest-sha-perl > /dev/null
-      - name: Install .NET SDK for the packer
-        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
-        with:
-          dotnet-version: '10.0.x'
+          # the translator is NativeAOT: dmsh_xlate_android/build.sh needs the .NET 10 SDK
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
+          bash /tmp/dotnet-install.sh --channel 10.0 --install-dir "$HOME/.dotnet"
+          echo "$HOME/.dotnet" >> "$GITHUB_PATH"
+          echo "DOTNET_ROOT=$HOME/.dotnet" >> "$GITHUB_ENV"
+          dotnet --list-sdks || true
 
-      - name: Build the native on-device packer stage
-        working-directory: v27-source
-        shell: bash
+      - name: Build the on-device packer stage
+        if: steps.stagecache.outputs.cache-hit != 'true'
         env:
           MSBuildEnableWorkloadResolver: 'false'
         run: |
-          set -euo pipefail
-          peanuts/scripts/ondevice-stage.sh "$RUNNER_TEMP/nxpack" all
-          test -f "$RUNNER_TEMP/nxpack/stage/lib/libdmsh_xlate.so"
-          test -f "$RUNNER_TEMP/nxpack/stage/python/lib/python3.14/os.py"
+          set -uo pipefail
+          command -v shasum >/dev/null || sudo apt-get install -y -qq libdigest-sha-perl > /dev/null
+          # Any failure (the stage, or the stage's own silent no-op) posts the log tail to the
+          # commit; see peanuts/scripts/ci-report.sh for why that is the channel.
+          trap 'rc=$?; [ "$rc" -eq 0 ] || "$GITHUB_WORKSPACE/peanuts/scripts/ci-report.sh" "build-apk: stage step failed (exit $rc)" "$RUNNER_TEMP/stage.log"' EXIT
+          # android/ondevice/build.sh takes a WORK DIR and makes <work dir>/stage inside it
+          # (build.gradle: '-PnxPackStage=<android/ondevice/build.sh work dir>/stage'), so the
+          # stage is $RUNNER_TEMP/nxpack/stage. Naming the work dir "stage" put the libraries
+          # one level away from where gradle looks.
+          peanuts/scripts/ondevice-stage.sh "$RUNNER_TEMP/nxpack" all 2>&1 | tee "$RUNNER_TEMP/stage.log"
+          st=${PIPESTATUS[0]}
+          echo "--- stage exit: $st ---"
+          ls -la "$RUNNER_TEMP/nxpack/stage/lib" 2>&1 || true
+          [ "$st" -eq 0 ]
 
-      - name: Build the isolated Jump Force APK
-        working-directory: v27-source/android/app
-        shell: bash
+      - name: Check the stage
+        run: |
+          set -uo pipefail
+          S="$RUNNER_TEMP/nxpack/stage"
+          CHECK="$RUNNER_TEMP/check.log"
+          : > "$CHECK"
+          trap 'rc=$?; [ "$rc" -eq 0 ] || "$GITHUB_WORKSPACE/peanuts/scripts/ci-report.sh" "build-apk: stage check failed (exit $rc)" "$RUNNER_TEMP/stage.log" "$CHECK"' EXIT
+          # build.gradle's own 'need' list, verbatim: nine libraries, then the Python home's
+          # os.py, lz4.frame (HAL's .cmp containers) and shader_split.py's _nxyaz0.
+          libs='libpython3.14.so libnxpack.so libzbicdec.so libcra.so libdmsh_xlate.so libSPIRV-Tools-shared.so libdmsh_spvn.so libdmsh_rwspin.so libunoodle.so'
+          files='python/lib/python3.14/os.py python/lib/python3.14/site-packages/lz4/frame/__init__.py python/lib/python3.14/site-packages/lz4/frame/_frame.cpython-314-aarch64-linux-android.so python/lib/python3.14/lib-dynload/_nxyaz0.cpython-314-aarch64-linux-android.so'
+          miss=0
+          check() {   # check <path, relative to the stage>
+            if [ -e "$S/$1" ]; then echo "ok      $1" >> "$CHECK"; else echo "MISSING $1" >> "$CHECK"; miss=$((miss + 1)); fi
+          }
+          for f in $libs; do check "lib/$f"; done
+          for f in $files; do check "$f"; done
+          { echo "stage: $S"; ls -la "$S/lib"; echo "--- python home ---"; du -sh "$S/python" "$S/python/lib/python3.14"; ls "$S/python/bin"; } > "$RUNNER_TEMP/stage.log" 2>&1 || true
+          cat "$CHECK" "$RUNNER_TEMP/stage.log"
+          [ "$miss" -eq 0 ] || { echo "the stage is missing $miss files"; exit 1; }
+          python3 dm/gfx/tools/xlate_tree.py --check-lib "$S/lib/libdmsh_xlate.so" 2>&1 | tee -a "$CHECK"
+          [ "${PIPESTATUS[0]}" -eq 0 ] || exit 1
+          # A success note too: it proves the commit-comment channel works, and it carries the
+          # stage's size and the translator's digest for the record.
+          "$GITHUB_WORKSPACE/peanuts/scripts/ci-report.sh" "build-apk: the on-device packer stage is ready ($(du -sh "$S/python" | cut -f1) python home)" "$CHECK"
+
+      - name: Show the disk before the build
+        run: df -h "$RUNNER_TEMP" .
+
+      - name: Build
+        working-directory: android/app
+        env:
+          # PEANUTS: github.event.inputs, not inputs.*. inputs.* is only populated for
+          # workflow_dispatch; on a push it is null, and GitHub coerces null == false to
+          # TRUE, so `inputs.generic_host == false && 'false' || 'true'` evaluated to
+          # 'false' and a push run built a per-title host (libnxhost_<ID>.so) instead of
+          # the generic one (run 48994114180's artifact proved it). event.inputs is an
+          # empty string when absent, so `||` falls through to the defaults below.
+          MODE: ${{ github.event.inputs.mode }}
+          TITLE_ID: ${{ github.event.inputs.title_id || '01007EF00011E000' }}
+          GENERIC: ${{ github.event.inputs.generic_host || 'true' }}
+          PACK_ENGINE: ${{ github.event.inputs.pack_engine || 'native' }}
+          APP_ID: ${{ github.event.inputs.app_id }}
+        run: |
+          set -uo pipefail
+          # The trap goes on before anything can fail: with `set -e` first, a failing gradle
+          # exits the shell without ever reaching it (run 49039754327's Build failed with no
+          # comment at all, for exactly that reason).
+          # ${GITHUB_WORKSPACE}: this step runs in android/app, so a repo-relative path would not be found
+          trap 'rc=$?; [ "$rc" -eq 0 ] || "$GITHUB_WORKSPACE/peanuts/scripts/ci-report.sh" "build-apk: gradle failed (exit $rc)" "$RUNNER_TEMP/build.log"' EXIT
+          # PEANUTS: on a push this workflow builds every title (gradle.properties' nxGames, all
+          # 201 games this fork ships) with the generic host; a workflow_dispatch can still ask
+          # for one game. The old default was 'one', which silently made every push build an APK
+          # with a single game in it (run 49038129846: 22 MB, one host library) -- not the APK
+          # this repo ships.
+          # PEANUTS: the default is ALL the games, whatever started the run. This used to
+          # answer "one" for a workflow_dispatch, which defaulted TITLE_ID to Breath of the
+          # Wild: a dispatched build then shipped an APK whose NX_PROFILES listed all 211 games
+          # while its tools.zip carried one profile, so every other game refused to build.
+          # It went unnoticed because the builds that shipped (v2.2, v2.3) were push runs,
+          # where this branch said "all". v2.4 was the first dispatched build after the push
+          # trigger was removed, and the nine-game contents check caught it.
+          # Ask for one game explicitly: dispatch with mode=one and a title_id.
+          if [ -z "$MODE" ]; then MODE=all; fi
+          ARGS=()
+          # PEANUTS: the app players install, not the bare test app. build.gradle compiles
+          # libnximport.so -- the importer: prod.keys, NSP/XCI -> .nup, the firmware's fonts --
+          # only for -PnxApp=peanuts, and lists it as a CMake target only then. Earlier
+          # versions of this workflow ran a bare assembleDebug, which made dev.nxnative.android,
+          # the "test" app, with no importer at all: Settings > Console said "The importer is
+          # not in this build" and a firmware could never be added (owner report, 2026-12-13).
+          # Every build shipped before this one was a -PnxApp=peanuts build.
+          ARGS+=("-PnxApp=peanuts")
+          # PEANUTS: a build that must not collide with an app of the same package already on the
+          # phone. Android answers "package conflicts with an existing package" when the installed
+          # dev.nxnative.android.peanuts was signed with another key (every build shipped before
+          # 2026-12-12 was: the sandbox lost the first key). -PnxAppId moves this build to
+          # dev.nxnative.android.<APP_ID>, its own package and files folder, so it installs beside it.
+          if [ -n "${APP_ID:-}" ]; then
+            # a Gradle variant is build type + flavour, and 'dev' beside 'debug' clashes ("variant 'dev' ... has a name that is reserved").
+            # The word only has to be legal in an applicationId, so "dev" becomes "peanutsdev" ("Peanuts Native dev", dev.nxnative.android.peanutsdev).
+            if [ "$APP_ID" = "dev" ] || [ "$APP_ID" = "debug" ] || [ "$APP_ID" = "main" ]; then APP_ID="peanuts$APP_ID"; fi
+            ARGS+=("-PnxAppId=$APP_ID")
+          fi
+          if [ "$MODE" = "one" ]; then
+            ARGS+=("-PnxGames=$TITLE_ID")
+            ARGS+=("-PnxVersion=${APP_VERSION:-0.2.1-dev}")   # a one-game bring-up build: never the version the update check looks for
+          else
+            ARGS+=("-PnxKits=bundled")
+            # PEANUTS: the fork's own identity. -PnxForked makes the app "Peanuts Forked" and gives it
+            # the fork version from FORKED-VERSION (v2.1) as its versionName and a rising versionCode,
+            # so Android's App Info names the build that is installed instead of whatever the tree
+            # inherited. peanuts/VERSION is still passed: the kits and profiles are made from it.
+            ARGS+=("-PnxForked=true")
+            ARGS+=("-PnxVersion=$(cat ../../peanuts/VERSION)")
+          fi
+          if [ "$GENERIC" = "false" ] && [ "$MODE" = "all" ]; then
+            echo "::error::all titles with a per-title host is ~198 native builds; turn generic_host on"
+            exit 1
+          fi
+          ARGS+=("-PnxGenericHost=$GENERIC")
+          # PEANUTS: build.gradle defaults nxPackEngine to 'native', which demands a
+          # prebuilt on-device packer stage (android/ondevice/build.sh, normally made on
+          # the author's Mac). 'fake' builds a simulated packer and needs no stage, so it
+          # is what proves the CMake/native half compiles at all.
+          ARGS+=("-PnxPackEngine=$PACK_ENGINE")
+          if [ "$PACK_ENGINE" = "native" ]; then
+            ARGS+=("-PnxPackStage=$RUNNER_TEMP/nxpack/stage")
+          fi
+          echo "gradlew ${ARGS[*]} assembleDebug"
+          { echo "build-apk: gradlew ${ARGS[*]} assembleDebug"; } | tee "$RUNNER_TEMP/build.log"
+          ./gradlew "${ARGS[@]}" assembleDebug --stacktrace --no-daemon 2>&1 | tee -a "$RUNNER_TEMP/build.log"
+          exit "${PIPESTATUS[0]}"
+
+      # The proof this workflow exists for: did the NDK produce .so files at all?
+      - name: Report the native libraries
+        if: always()
         run: |
           set -euo pipefail
-          ./gradlew assembleDebug --no-daemon --stacktrace \
-            -PnxApp=peanuts -PnxAppId=jflightdiag '-PnxLabel=Peanuts JF Lighting Diagnostic' \
-            -PnxVersion=2.7.0-jflightdiag -PnxGames=0100183010F12000 \
-            -PnxGenericHost=true -PnxKits=bundled -PnxPackEngine=native \
-            "-PnxPackStage=$RUNNER_TEMP/nxpack/stage"
+          found=0
+          while IFS= read -r f; do
+            found=$((found + 1))
+            printf '%10s  %s\n' "$(stat -c%s "$f")" "$f"
+          done < <(find android/app/build -name '*.so' -type f 2>/dev/null | sort)
+          echo "native libraries: $found"
 
-      - name: Verify and package the artifact
-        shell: bash
+      # PEANUTS: what the APK is, reported back. The Build step's log and the artifact are both
+      # unreachable from the agent that drives these builds (see peanuts/scripts/ci-report.sh),
+      # so the facts that make the APK the right one are checked here and posted as a comment:
+      # the shader tools inside assets/pack/tools.zip (uepak.py, the DQ Monsters fix), the games
+      # whose profiles travelled with it, and whether classes.dex is new or just b12's.
+      - name: Check the APK's contents
+        if: success()
         run: |
-          set -euo pipefail
-          mapfile -t apks < <(find v27-source/android/app/build/outputs/apk -type f -name '*.apk' | sort)
-          test "${#apks[@]}" = 1
-          mkdir -p "$RUNNER_TEMP/deliver"
-          APK="$RUNNER_TEMP/deliver/peanuts-jf-lighting-diagnostic.apk"
-          cp "${apks[0]}" "$APK"
-          TOOLS="$ANDROID_HOME/build-tools/36.0.0"
-          PACKAGE=$("$TOOLS/aapt" dump badging "$APK" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
-          test "$PACKAGE" = dev.nxnative.android.jflightdiag
-          "$TOOLS/apksigner" verify --verbose --print-certs "$APK" > "$RUNNER_TEMP/signature.txt"
-          unzip -p "$APK" assets/pack/tools.zip > "$RUNNER_TEMP/tools.zip"
-          unzip -l "$RUNNER_TEMP/tools.zip" > "$RUNNER_TEMP/tools-list.txt"
-          grep -q 'dm/games/0100183010F12000/game.tsv' "$RUNNER_TEMP/tools-list.txt"
-          unzip -l "$APK" > "$RUNNER_TEMP/apk-list.txt"
-          grep -q 'lib/arm64-v8a/libnxhost.so' "$RUNNER_TEMP/apk-list.txt"
-          grep -q 'lib/arm64-v8a/libnximport.so' "$RUNNER_TEMP/apk-list.txt"
-          unzip -p "$APK" lib/arm64-v8a/libnxhost.so | strings | grep -F 'DM_VK_TEX_STATS_EVERY' > /dev/null
+          set -uo pipefail
+          trap 'rc=$?; [ "$rc" -eq 0 ] || "$GITHUB_WORKSPACE/peanuts/scripts/ci-report.sh" "build-apk: the APK check failed (exit $rc)" "$RUNNER_TEMP/apk.log"' EXIT
+          LOG="$RUNNER_TEMP/apk.log"
+          APK=$(ls android/app/build/outputs/apk/**/*.apk 2>/dev/null | head -1)
+          [ -n "$APK" ] || { echo "no APK was made"; exit 1; }
           {
-            echo 'EXPERIMENTAL: not a release or a confirmed fix.'
-            echo "package: $PACKAGE"
-            echo "v2.7 source: $V27_SHA"
-            echo "experiment branch commit: $GITHUB_SHA"
-            echo "bytes: $(stat -c%s "$APK")"
-            echo "diagnostic patch sha256: $(sha256sum "$RUNNER_TEMP/diagnostic.patch" | cut -d' ' -f1)"
-            echo "apk sha256: $(sha256sum "$APK" | cut -d' ' -f1)"
-            echo 'Only Jump Force is included; alias sync and texture diagnostics default off.'
-            echo 'Debug signed; not signed with the release key.'
-            cat "$RUNNER_TEMP/signature.txt"
-          } | tee "$RUNNER_TEMP/deliver/BUILD-INFO.txt" >> "$GITHUB_STEP_SUMMARY"
-          echo "::notice title=Verified experimental APK::package=$PACKAGE; bytes=$(stat -c%s "$APK"); sha256=$(sha256sum "$APK" | cut -d' ' -f1); v2.7=$V27_SHA; experiment=$GITHUB_SHA"
-      - name: Upload experimental APK
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+            echo "apk: $APK"
+            echo "size: $(stat -c%s "$APK") bytes"
+            echo "md5: $(md5sum "$APK" | cut -d' ' -f1)"
+            echo '--- tools.zip ---'
+            unzip -p "$APK" assets/pack/tools.zip > /tmp/tools.zip
+            echo "tools.zip: $(stat -c%s /tmp/tools.zip) bytes, $(unzip -l /tmp/tools.zip | tail -1)"
+            echo "uepak.py: $(unzip -l /tmp/tools.zip | awk '$0 ~ /dm\/gfx\/tools\/uepak\.py$/ {print $1" bytes"}' | head -1)"
+            # b12 (which does not fix DQ) carries this too: one raise plus the TocKeyless docstring. What
+            # makes the fix is TocKeyless itself, the 'break_ok' argument and the catch at uepak.py:926.
+            echo "uepak.py lines: $(unzip -p /tmp/tools.zip dm/gfx/tools/uepak.py | wc -l)"
+            echo "uepak.py TocKeyless: $(unzip -p /tmp/tools.zip dm/gfx/tools/uepak.py | grep -c 'class TocKeyless')"
+            echo "uepak.py break_ok: $(unzip -p /tmp/tools.zip dm/gfx/tools/uepak.py | grep -c 'break_ok')"
+            echo "game profiles in tools.zip: $(unzip -l /tmp/tools.zip | grep -c 'dm/games/[0-9A-F]*/game.tsv')"
+            echo '--- the games this APK must carry ---'
+            # The four of v2.1/v2.2, NFS: Hot Pursuit Remastered (v2.5's addition), then the
+            # two v2.3 and the two v2.4 games, and Monster Hunter Stories 2 (v2.6's 1.6.1 build):
+            # a build that loses any of them stops here.
+            for t in 010043B013C5C000 010036E00FB20000 0100E65002BB8000 0100183010F12000 \
+                     010029B0118E8000 01006FE013472000 0100965017338000 \
+                     010076F0049A2000 010093801237C000 0100E21011446000 01002C0008E52000; do
+              n=$(unzip -l /tmp/tools.zip | grep -c "dm/games/$t/")
+              echo "$t: $n files in tools.zip"
+              if [ "$n" -lt 1 ]; then echo "::error::the APK is missing $t"; exit 1; fi
+            done
+            echo '--- classes.dex ---'
+            echo "classes.dex md5: $(unzip -p "$APK" classes.dex | md5sum | cut -d' ' -f1)"
+            echo '--- python.zip ---'
+            echo "python.zip: $(unzip -l "$APK" | awk '$0 ~ /assets\/pack\/python\.zip$/ {print $1" bytes"}')"
+            echo '--- the app and what it carries ---'
+            # libnximport.so is the importer (prod.keys, NSP/XCI -> .nup, the firmware's fonts):
+            # without it Settings > Console cannot take keys or a firmware at all.
+            echo "libnximport.so: $(unzip -l "$APK" | grep -c 'lib/arm64-v8a/libnximport[.]so$')"
+            echo "native libraries: $(unzip -l "$APK" | grep -c 'lib/arm64-v8a/.*[.]so$')"
+            echo "libnxhost.so: $(unzip -l "$APK" | grep -c 'lib/arm64-v8a/libnxhost[.]so$')"
+            echo "classes.dex names dev.peanuts: $(unzip -p "$APK" classes.dex | strings | grep -c 'dev/peanuts' || true)"
+            echo "kit signing key in classes.dex: $(unzip -p "$APK" classes.dex | grep -c 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE' || true)"
+            # the manifest is binary XML; its string pool is UTF-16, so the package name survives a
+            # strip of the NULs, and it is the shortest of the dev.nxnative.android... runs
+            echo "package: $(peanuts/scripts/apk-package.sh "$APK")"
+          } > "$LOG" 2>&1
+          cat "$LOG"
+          # Every assertion says WHICH one failed in the annotation: the job log is not fetchable from
+          # this client, so a bare exit code tells the next fix nothing (49119225966 failed here with 11).
+          die() { echo "::error::APK check: $1"; echo "APK check FAILED: $1"; exit 1; }
+          gv() { sed -n "s/^$1: //p" "$LOG" | head -1; }
+          [ "$(gv 'uepak.py TocKeyless')" = 1 ] || die "uepak.py has no TocKeyless ($(gv 'uepak.py TocKeyless')): not this tree's"
+          [ "$(gv 'uepak.py break_ok')" -gt 0 ] 2>/dev/null || die "uepak.py has no break_ok ($(gv 'uepak.py break_ok')): not the DQ fix"
+          # the importer: a -PnxApp=peanuts build has it; the bare test app does not and cannot take keys or a firmware
+          [ "$(gv 'libnximport.so')" -ge 1 ] 2>/dev/null || die "no libnximport.so ($(gv 'libnximport.so')): not built as the Peanuts app (-PnxApp=peanuts)"
+          # the nine games v2.2 and v2.3 add must be in the kit's profile set (they are the point of both)
+          MISS=""
+          for t in 0100B1A00D8CE000 010018100CD46000 010087701B092000 01006DC010326000 010060700AC50000 0100BC300CB48000 01008EE0177A8000 01006FE013472000 0100965017338000; do
+            n=$(unzip -l /tmp/tools.zip | grep -c "dm/games/$t/" || true)
+            [ "$n" -ge 1 ] || MISS="$MISS $t"
+          done
+          [ -z "$MISS" ] || die "tools.zip lacks these v2.2/v2.3 games:$MISS"
+          echo "v2.2/v2.3 games in tools.zip: 9 of 9"
+          echo "tools.zip profile count: $(gv 'game profiles in tools.zip')"
+          # A build with one profile in tools.zip is a one-game build, not a release: say so
+          # plainly rather than letting the game check above be the only symptom.
+          PC=$(gv 'game profiles in tools.zip')
+          [ "${PC:-0}" -ge 200 ] 2>/dev/null || die "tools.zip carries only $PC profiles: this is a one-game build, not a release APK (dispatch with mode=all, or no mode at all)"
+          "$GITHUB_WORKSPACE/peanuts/scripts/ci-report.sh" "build-apk: the APK is built" "$LOG"
+
+      # PEANUTS: the APK a phone can actually install. The build above is the upstream app: package
+      # dev.nxnative.android.peanuts, signed with this runner's throwaway debug key. The fork lives at
+      # dev.nxnative.android.pforked under another key, so that APK is refused with "package conflicts
+      # with an existing package" -- it is upstream's app, not the fork's. This step retargets the
+      # package id (package_second_app.py, byte patch) and re-signs with the fork key
+      # (fix_dex_and_sign.py, v2), which is what makes it install over an existing fork build.
+      #
+      # One repository secret, FORK_KEY: the PEM private key (google_drive/key/peanuts-forked.key).
+      # Its certificate is not a secret -- it ships inside every APK it signs -- so it is checked in at
+      # peanuts/fork-signing/peanuts-forked.crt instead of being another thing to configure.
+      # An all-titles fork build must fail if FORK_KEY is missing, rather than succeed with only
+      # the upstream APK. A one-title bring-up build may still run without the key.
+      - name: Make the installable fork APK
+        if: success()
+        env:
+          FORK_KEY: ${{ secrets.FORK_KEY }}
+          BUILD_MODE: ${{ github.event.inputs.mode || 'all' }}
+        run: |
+          # tee, so a failure can be read back from the artifact below without the job log (the
+          # log download is not reachable from every client; the artifact is).
+          exec > >(tee -a "$RUNNER_TEMP/fork.log") 2>&1
+          set -uo pipefail
+          if [ -z "${FORK_KEY:-}" ]; then
+            if [ "$BUILD_MODE" = "one" ]; then
+              echo "::warning::FORK_KEY is not set: this bring-up build contains no fork APK."
+              exit 0
+            fi
+            echo "::error::FORK_KEY is not set: the all-titles fork APK cannot be made."
+            exit 1
+          fi
+          KEYDIR="$RUNNER_TEMP/forkkey"
+          mkdir -p "$KEYDIR"
+          printf '%s\n' "$FORK_KEY" > "$KEYDIR/peanuts-forked.key"
+          # Never log any part of the secret: GitHub masks the whole value, not arbitrary fragments.
+          cp peanuts/fork-signing/peanuts-forked.crt "$KEYDIR/peanuts-forked.crt"
+          # Each stage announces itself: a failing run shows the last one reached, so the next fix
+          # does not need the job log.
+          stage() { echo "::group::fork APK: $1"; }
+          # Refuse a key that is not the fork's before anything is signed. fix_dex_and_sign.py
+          # generates a fresh key when one is missing, which would make a correctly-shaped APK that
+          # Android then refuses -- the exact failure this step exists to prevent. scripts/
+          # check_fork_key.py compares the secret's public key with the certificate in the repository.
+          # No heredoc here: bash wants its closing word at the start of a line, and a step's
+          # indentation puts it inside the script, so the heredoc swallowed the rest of the step.
+          stage key
+          # The reason goes into the annotation, not only into the step's output: the annotations are
+          # readable from the run summary (and from a client that cannot fetch the job log), and the
+          # whole difficulty here has been finding out WHICH way a paste of the key was wrong.
+          if ! keyout=$(python3 scripts/check_fork_key.py "$KEYDIR/peanuts-forked.key" peanuts/fork-signing/peanuts-forked.crt 2>&1); then
+            echo "$keyout"
+            # The tail, not the head: a traceback's last line names the exception, which is the
+            # one thing a 400-character annotation has to keep.
+            why=$(printf '%s' "$keyout" | tr '\n' ' ' | sed 's/  */ /g' | rev | cut -c1-380 | rev)
+            echo "::error::the key check failed: $why"
+            exit 1
+          fi
+          echo "$keyout"
+          SRC=$(find android/app/build/outputs/apk -name '*.apk' | head -1)
+          [ -n "$SRC" ] || { echo "::error::no APK to package"; exit 1; }
+          echo "source: $SRC ($(stat -c%s "$SRC") bytes)" 
+          OUT="$GITHUB_WORKSPACE/Peanuts-Forked-$(cat FORKED-VERSION).apk"
+          stage repack
+          python3 scripts/package_second_app.py "$SRC" "$RUNNER_TEMP/forked.apk" || { echo "::error::repack failed"; exit 1; }
+          # 16 KB pages: Android 15+ loads a STORED .so only when its data starts on a 4096-byte
+          # boundary, and fix_dex_and_sign.py's own verification fails the build when one does not
+          # (17 libraries did, on the first run of this step). The gradle build does not zip-align
+          # for us, so this is the zipalign pass. It rewrites the archive, so it must come before
+          # the signature: signing an APK and then moving its bytes invalidates the v2 block.
+          stage align
+          python3 scripts/apk_align.py "$RUNNER_TEMP/forked.apk" "$RUNNER_TEMP/aligned.apk" 4096 || { echo "::error::alignment failed"; exit 1; }
+          stage sign
+          python3 scripts/fix_dex_and_sign.py "$RUNNER_TEMP/aligned.apk" "$OUT" "$KEYDIR" || { echo "::error::signing failed"; exit 1; }
+          echo "  fork APK: $OUT ($(stat -c%s "$OUT") bytes)"
+          sha256sum "$OUT"
+          # The signing script verifies the final v2 signature; key check above matches it to the
+          # fork certificate. Publish only the public digest and size, never any key material.
+          # Confirm that the signed artifact is the fork, not the upstream APK,
+          # and that its embedded Vesperia runtime profile matches this source.
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$OUT" > "$RUNNER_TEMP/signature.txt"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$OUT" > "$RUNNER_TEMP/badging.txt"
+          grep -F "package: name='dev.nxnative.android.pforked' versionCode='20800000' versionName='v2.8'" "$RUNNER_TEMP/badging.txt"
+          unzip -p "$OUT" assets/pack/tools.zip > "$RUNNER_TEMP/final-tools.zip"
+          python3 -c 'import sys,zipfile; titles=open(sys.argv[1]).read().split(); names=set(zipfile.ZipFile(sys.argv[2]).namelist()); missing=[x for x in titles if "dm/games/"+x+"/game.tsv" not in names]; print("Bundled release profiles:",len(titles),"missing:",missing); assert not missing and "01002C0008E52000" in titles' peanuts/release-titles.txt "$RUNNER_TEMP/final-tools.zip"
+          python3 dm/peanuts/profile/gen_runtime_profile.py profile 01002C0008E52000 "$RUNNER_TEMP/expected-profile.bin"
+          unzip -p "$OUT" assets/profiles/01002C0008E52000.profile.bin > "$RUNNER_TEMP/apk-profile.bin"
+          cmp "$RUNNER_TEMP/expected-profile.bin" "$RUNNER_TEMP/apk-profile.bin"
+          echo "::notice::Verified fork APK $(basename "$OUT"): $(stat -c%s "$OUT") bytes; SHA-256 $(sha256sum "$OUT" | cut -d' ' -f1)"
+
+      - name: Upload APK
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: peanuts-jf-lighting-diagnostic
-          path: ${{ runner.temp }}/deliver/
+          name: peanuts-forked-v2.8
+          path: Peanuts-Forked-v2.8.apk
           if-no-files-found: error
+          retention-days: 14
+
+      # Uploaded even when the APK step fails, so the .so comparison can still be made.
+      - name: Upload the native libraries
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: native-libs
+          path: android/app/build/**/*.so
+          if-no-files-found: warn
+          retention-days: 14
+
+      # The fork-APK step's own output, whatever happened. A failing run's log is the one thing
+      # needed to fix it, and it is otherwise only in the job log.
+      - name: Upload the fork-APK step's log
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: fork-log
+          path: ${{ runner.temp }}/fork.log
+          if-no-files-found: warn
           retention-days: 14

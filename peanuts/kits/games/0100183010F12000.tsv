@@ -1,0 +1,6 @@
+# kit notes	format 1
+version	1.0.1	2026-12-13	0.2.1
+changed	The frame rate offers 20, 30 and 60 fps, the frame rate settings this game's own switch works in. 30 fps is the default and fights run at their normal speed.	Valikur1	
+version	1.0.0	2026-12-13	0.2.1
+about	The profile comes from PR #890 of 0ore.
+new	The first version: 60 fps at the menus and in fights on the New York stage, with two cuts that let the online setup go on without a network.	Valikur1	

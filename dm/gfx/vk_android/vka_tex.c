@@ -999,14 +999,21 @@ typedef struct {
     _Atomic int nwide, ovf;
 } gw_filt;
 static gw_filt g_gwf, g_gwtbf;
+// An unaligned GW_WIDE_BYTES range spans 65 chunks but only two bitmap words. Mask the ends before wrapping the word index.
+static inline uint64_t gwf_mask(uint64_t w, uint64_t c0, uint64_t c1) {
+    uint64_t mask = UINT64_MAX;
+    if (w == (c0 >> 6)) mask <<= c0 & 63;
+    if (w == (c1 >> 6)) mask &= UINT64_MAX >> (63 - (c1 & 63));
+    return mask;
+}
 static void gwf_add(gw_filt *f, uint64_t lo, uint64_t hi) {   // caller holds g_tmu
     if (hi <= lo) return;
     if (hi - lo <= GW_WIDE_BYTES) {
         uint64_t c0 = lo >> 16, c1 = (hi - 1) >> 16;
-        for (uint64_t c = c0; c <= c1; c++) {
-            unsigned b = (unsigned)(c & (GW_BM_BITS - 1));
-            uint64_t w = atomic_load_explicit(&f->bm[b >> 6], memory_order_relaxed) | (1ull << (b & 63));
-            atomic_store_explicit(&f->bm[b >> 6], w, memory_order_release);
+        for (uint64_t w = c0 >> 6; w <= (c1 >> 6); w++) {
+            unsigned i = (unsigned)(w & (GW_BM_WORDS - 1));
+            uint64_t bits = atomic_load_explicit(&f->bm[i], memory_order_relaxed) | gwf_mask(w, c0, c1);
+            atomic_store_explicit(&f->bm[i], bits, memory_order_release);
         }
     } else {
         int nw = atomic_load_explicit(&f->nwide, memory_order_relaxed);
@@ -1026,9 +1033,8 @@ static int gwf_may_hit(const gw_filt *f, uint64_t addr, uint64_t n) {
     uint64_t end = addr + n;
     for (int i = 0; i < nw; i++) if (f->wlo[i] < end && addr < f->whi[i]) return 1;
     uint64_t c0 = addr >> 16, c1 = (end - 1) >> 16;
-    for (uint64_t c = c0; c <= c1; c++) {
-        unsigned b = (unsigned)(c & (GW_BM_BITS - 1));
-        if (atomic_load_explicit(&f->bm[b >> 6], memory_order_acquire) & (1ull << (b & 63))) return 1;
+    for (uint64_t w = c0 >> 6; w <= (c1 >> 6); w++) {
+        if (atomic_load_explicit(&f->bm[w & (GW_BM_WORDS - 1)], memory_order_acquire) & gwf_mask(w, c0, c1)) return 1;
     }
     return 0;
 }
@@ -1271,7 +1277,9 @@ void vka_tex_gw_commit(uint64_t fence) {   // the writes recorded since the last
 // The storage [mem, mem + n) as the GPU sees it after the writes recorded so far: NULL = memory as it is (no pending write over it), else a malloc'd copy with the pending writes
 // applied in order. *seen = the newest write the content includes with every older one (the writes not done and not applied, opaque ones, cap it). Caller holds g_tmu
 static uint8_t *gw_content(const uint8_t *mem, uint64_t n, uint64_t *seen) {
-    uint64_t a = (uint64_t)(uintptr_t)mem, b = a + n, done = vka_done(), cap = g_gwseq - 1; uint8_t *c = NULL;
+    uint64_t a = (uint64_t)(uintptr_t)mem, cap = g_gwseq - 1;
+    if (!g_ngw || !gwf_may_hit(&g_gwf, a, n)) { *seen = cap; return NULL; }
+    uint64_t b = a + n, done = vka_done(); uint8_t *c = NULL;
     for (int i = 0; i < g_ngw; i++) {
         gw_t *w = &g_gw[i];
         if (w->fence && w->fence <= done) continue;   // landed: memory has it
@@ -2720,7 +2728,6 @@ void vka_tex_drop(vka_img *im) {
 vka_img *vka_tex_ref(vka_img *im) { if (im) { pthread_mutex_lock(&g_tmu); im->refs++; im->holds++; im->last_fence = vka_fence_last(); pthread_mutex_unlock(&g_tmu); } return im; }
 static void wb_cancel_locked(vka_img *im);
 static void rw_cancel_locked(vka_img *im, int drop_refs);   // PEANUTS(upstream-candidate): (below, with the region writes' queue)
-static void as_cancel_locked(vka_img *im);   // PEANUTS(upstream-candidate): (below, linear alias sync)
 void vka_tex_drop_pool(const void *pool) {
     if (!pool) return;
     pthread_mutex_lock(&g_tmu);
@@ -2739,7 +2746,6 @@ void vka_tex_drop_pool(const void *pool) {
             wb_cancel_locked(im);
             rw_cancel_locked(im, 0);   // PEANUTS(upstream-candidate): its queued region writes go with it: the count forced below would leave them holding a freed image
             bc_cancel_locked(im);   // PEANUTS: and its bc alias sync entry (the forced count below consumes the queue's reference)
-            as_cancel_locked(im);   // PEANUTS(upstream-candidate): and its linear alias sync entry, likewise
             map_del_im(im);
             im->refs = 1;
             unref_locked(im);
@@ -3083,6 +3089,7 @@ static int tiled_wb_kind(const vka_img *im) {
         && !sparse && !(pf & (NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS | NVN_MEMORY_POOL_FLAGS_VIRTUAL));
 }
 
+enum { TILED_WB_WORDS = 10 };
 static VkPipeline g_tiled_wb_pipe;
 static VkPipelineLayout g_tiled_wb_layout;
 static int tiled_wb_pipeline(void) {
@@ -3098,7 +3105,7 @@ static int tiled_wb_pipeline(void) {
         .bindingCount = 2, .pBindings = bindings};
     VkDescriptorSetLayout set;
     if (vk.vkCreateDescriptorSetLayout(V.dev, &di, NULL, &set)) return 0;
-    VkPushConstantRange push = {VK_SHADER_STAGE_COMPUTE_BIT, 0, 9 * sizeof(uint32_t)};
+    VkPushConstantRange push = {VK_SHADER_STAGE_COMPUTE_BIT, 0, TILED_WB_WORDS * sizeof(uint32_t)};
     VkPipelineLayoutCreateInfo li = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
         .setLayoutCount = 1, .pSetLayouts = &set, .pushConstantRangeCount = 1, .pPushConstantRanges = &push};
     VkResult rc = vk.vkCreatePipelineLayout(V.dev, &li, NULL, &g_tiled_wb_layout);
@@ -3143,7 +3150,7 @@ static int tiled_wb_record(VkCommandBuffer cb, vka_img *im, uint32_t levels) {
     if (dst_bytes > V.props.limits.maxStorageBufferRange) return 0;
 
     VkBufferImageCopy copies[32];
-    uint32_t geometry[32][9], count = 0;
+    uint32_t geometry[32][TILED_WB_WORDS], count = 0;
     VkDeviceSize size = 0;
     for (uint32_t lv = 0; lv < im->levels && lv < 32; lv++) {
         if (!(levels & (UINT32_C(1) << lv))) continue;
@@ -3161,7 +3168,7 @@ static int tiled_wb_record(VkCommandBuffer cb, vka_img *im, uint32_t levels) {
         copies[count] = (VkBufferImageCopy){size, pitch / bpb, 0,
             {VK_IMAGE_ASPECT_COLOR_BIT, lv, 0, 1}, {0, 0, 0}, {row / bpb, rows, 1}};
         uint32_t g[] = {size / 4, (dst_off - dst_base + base) / 4, row, pitch / 4, rows,
-                        gobs, th, bytes / 4, nvn_gob_switch2};
+                        gobs, th, bytes / 4, nvn_gob_switch2, 0};
         memcpy(geometry[count++], g, sizeof g);
         size += (VkDeviceSize)pitch * rows;
     }
@@ -3195,10 +3202,12 @@ static int tiled_wb_record(VkCommandBuffer cb, vka_img *im, uint32_t levels) {
     return 1;
 }
 
+int nvn_b2t_volume(void) { return VKA_ENV("DM_VK_B2T_VOLUME", 1) != 0; }
+
 // PEANUTS(upstream-candidate): LEGO CITY UNDERCOVER moves texture storage with GPU buffer copies (its heap defragmenter); a buffer -> texture copy's result was only in the VkImage, so the moved
 // bytes were stale and the texture made at the new address was uploaded from them (half noise, half black). On the Switch a copy into a texture writes its storage: here the copy's source
 // is packed into the level's block-linear storage by the compute shader of tiled_wb_record, recorded at the copy's place in the queue (a later copy out of the storage reads it right).
-// Whole levels of a 2D texture (any layer, block-compressed or not) in a CPU-accessible, placed, non-sparse pool; returns 1 when the storage was written, 0 when it was left (the copy stands
+// Whole 2D layers or individual full XY slices of a 3D level in a CPU-accessible, placed, non-sparse pool; returns 1 when the storage was written, 0 when it was left (the copy stands
 // alone, as before). sbuf / soff: the copy's source in the placed memory, row: its row stride in bytes, span: the bytes it reads
 int vka_tex_b2t_mirror(VkCommandBuffer cb, const vka_img *im, const tex_t *t, unsigned level, unsigned layer, const NVNcopyRegion *r, VkBuffer sbuf, VkDeviceSize soff, size_t row, size_t span) {
     static _Atomic int partial_log, skip_log;
@@ -3213,13 +3222,15 @@ int vka_tex_b2t_mirror(VkCommandBuffer cb, const vka_img *im, const tex_t *t, un
     if (im->samples > 1 || im->f.kind >= 3) B2T_SKIP("samples %u, format kind %d", (unsigned)im->samples, (int)im->f.kind);
     unsigned flags = t->d.flags, pf = 0; int sparse = 0;
     if (flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET | NVN_TEXTURE_FLAGS_SPARSE | NVN_TEXTURE_FLAGS_COMPRESSIBLE | NVN_TEXTURE_FLAGS_IMAGE)) B2T_SKIP("texture flags %#x", flags);
-    if (t->d.target != NVN_TEXTURE_TARGET_2D && t->d.target != NVN_TEXTURE_TARGET_2D_ARRAY && t->d.target != NVN_TEXTURE_TARGET_CUBEMAP && t->d.target != NVN_TEXTURE_TARGET_CUBEMAP_ARRAY) B2T_SKIP("target %d", (int)t->d.target);   // PEANUTS(upstream-candidate): a cube map is layered 2D (nvn_deswizzle_geom gives each face its base)
+    int volume = t->d.target == NVN_TEXTURE_TARGET_3D;
+    if (volume && !nvn_b2t_volume()) return 0;
+    if (!volume && t->d.target != NVN_TEXTURE_TARGET_2D && t->d.target != NVN_TEXTURE_TARGET_2D_ARRAY && t->d.target != NVN_TEXTURE_TARGET_CUBEMAP && t->d.target != NVN_TEXTURE_TARGET_CUBEMAP_ARRAY) B2T_SKIP("target %d", (int)t->d.target);   // PEANUTS(upstream-candidate): a cube map is layered 2D (nvn_deswizzle_geom gives each face its base)
     if (level >= t->d.levels) B2T_SKIP("level %u of %u", level, (unsigned)t->d.levels);
     { uint64_t live = im->pgen ? nvn_pool_live(im->pool, &pf, &sparse) : 0;
       if (!im->pgen || live != im->pgen || sparse || (pf & (NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS | NVN_MEMORY_POOL_FLAGS_VIRTUAL))) B2T_SKIP("pool: image pgen %llu live %llu sparse %d pool flags %#x", (unsigned long long)im->pgen, (unsigned long long)live, sparse, pf); }
     uint32_t row_bytes, rows, slices, bpb; uint64_t base; unsigned th, td;
-    int grc = nvn_deswizzle_geom(&t->d, level, layer, &row_bytes, &rows, &slices, &base, &th, &td, &bpb);
-    if (grc || td || slices != 1 || bpb != im->f.bpb || base % 4 || !bpb) B2T_SKIP("geometry: rc %d td %u slices %u bpb %u (image %u) base %#llx", grc, td, slices, bpb, (unsigned)im->f.bpb, (unsigned long long)base);
+    int grc = nvn_deswizzle_geom(&t->d, level, volume ? 0 : layer, &row_bytes, &rows, &slices, &base, &th, &td, &bpb);
+    if (grc || (volume ? layer >= slices : td || slices != 1) || bpb != im->f.bpb || base % 4 || !bpb) B2T_SKIP("geometry: rc %d td %u slices %u bpb %u (image %u) base %#llx", grc, td, slices, bpb, (unsigned)im->f.bpb, (unsigned long long)base);
     int bw = im->f.bw ? im->f.bw : 1, bh = im->f.bh ? im->f.bh : 1;
     uint32_t wb = (uint32_t)((r->width + bw - 1) / bw) * bpb, hb = (uint32_t)((r->height + bh - 1) / bh);
     if (r->xoffset || r->yoffset || wb != row_bytes || hb != rows) {   // a part of the level: the shader packs whole levels only
@@ -3229,15 +3240,20 @@ int vka_tex_b2t_mirror(VkCommandBuffer cb, const vka_img *im, const tex_t *t, un
     }
     uint32_t gobs = nvn_tex_level_gobs(&t->d, level);
     uint64_t bytes = (uint64_t)gobs * ((rows + (8u << th) - 1) >> (3 + th)) * (512u << th), groups = (bytes / 4 + 63) / 64;
-    if (!gobs) B2T_SKIP("no GOBs");
+    if (!bytes) B2T_SKIP("no GOBs");
+    // LEGO The Incredibles uploads its 3D color table one slice at a time. Start at its first
+    // GOB and skip the other depth slices between blocks, including when z crosses a block layer.
+    uint64_t block = 512ull << th, gap = block * ((1u << td) - 1);
+    if (volume) base += nvn_bl_offset(0, 0, layer, gobs * 64, rows, th, td);
+    uint64_t extent = bytes + (bytes / block - 1) * gap;
     if (row % 4 || row < row_bytes || row_bytes % 4 || soff % 4) B2T_SKIP("source: row %zu (level row %u), source offset %#llx", row, row_bytes, (unsigned long long)soff);
-    if (base + bytes > t->L.size) B2T_SKIP("level storage %#llx + %#llx beyond the texture's %#llx", (unsigned long long)base, (unsigned long long)bytes, (unsigned long long)t->L.size);
+    if (base + extent > t->L.size) B2T_SKIP("level storage %#llx + %#llx beyond the texture's %#llx", (unsigned long long)base, (unsigned long long)extent, (unsigned long long)t->L.size);
     if (groups > V.props.limits.maxComputeWorkGroupCount[0]) B2T_SKIP("%llu workgroups, limit %u", (unsigned long long)groups, V.props.limits.maxComputeWorkGroupCount[0]);
     if (!tiled_wb_pipeline()) B2T_SKIP("the block-linear pipeline was not made");
     VkDeviceSize align = V.props.limits.minStorageBufferOffsetAlignment, dst_off = 0, so = soff; VkBuffer dst;
-    if (!vka_addr((uintptr_t)t->mem + base, bytes, &dst, &dst_off, NULL)) B2T_SKIP("the level storage %p + %#llx (%#llx bytes) is not in placed guest RAM", (void *)t->mem, (unsigned long long)base, (unsigned long long)bytes);   // PEANUTS(upstream-candidate): the level alone, not all of the texture: what a lazily placed pool has placed in one piece
+    if (!vka_addr((uintptr_t)t->mem + base, extent, &dst, &dst_off, NULL)) B2T_SKIP("the level storage %p + %#llx (%#llx bytes) is not in placed guest RAM", (void *)t->mem, (unsigned long long)base, (unsigned long long)extent);   // PEANUTS(upstream-candidate): the level alone, not all of the texture: what a lazily placed pool has placed in one piece
     if (dst_off % 4) B2T_SKIP("storage offset %#llx not 4-byte aligned", (unsigned long long)dst_off);
-    VkDeviceSize dst_base = dst_off / align * align, dst_bytes = dst_off - dst_base + bytes, src_base = so / align * align, src_bytes = so - src_base + span;
+    VkDeviceSize dst_base = dst_off / align * align, dst_bytes = dst_off - dst_base + extent, src_base = so / align * align, src_bytes = so - src_base + span;
     if (dst_bytes > V.props.limits.maxStorageBufferRange || src_bytes > V.props.limits.maxStorageBufferRange) B2T_SKIP("storage range %#llx / source range %#llx over the limit %#x", (unsigned long long)dst_bytes, (unsigned long long)src_bytes, V.props.limits.maxStorageBufferRange);
     #undef B2T_SKIP
     vka_barrier(cb);   // the source: written by the transfers before it; the storage: read by the copies before it
@@ -3245,7 +3261,7 @@ int vka_tex_b2t_mirror(VkCommandBuffer cb, const vka_img *im, const tex_t *t, un
     VkWriteDescriptorSet writes[2];
     for (uint32_t i = 0; i < 2; i++)
         writes[i] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = i, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &buffers[i]};
-    uint32_t g[] = {(uint32_t)((so - src_base) / 4), (uint32_t)((dst_off - dst_base) / 4), row_bytes, (uint32_t)(row / 4), rows, gobs, th, (uint32_t)(bytes / 4), (uint32_t)nvn_gob_switch2};
+    uint32_t g[] = {(uint32_t)((so - src_base) / 4), (uint32_t)((dst_off - dst_base) / 4), row_bytes, (uint32_t)(row / 4), rows, gobs, th, (uint32_t)(bytes / 4), (uint32_t)nvn_gob_switch2, (uint32_t)(gap / 4)};
     vk.vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g_tiled_wb_pipe);
     vk.vkCmdPushDescriptorSetKHR(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g_tiled_wb_layout, 0, 2, writes);
     vk.vkCmdPushConstants(cb, g_tiled_wb_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof g, g);
@@ -3255,157 +3271,13 @@ int vka_tex_b2t_mirror(VkCommandBuffer cb, const vka_img *im, const tex_t *t, un
     // ran with this pass's two storage buffers bound
     vka_dyn_invalidate();
     vka_barrier(cb);   // later copies and reads of the storage see it
-    vka_tex_gw_opaque((uint64_t)(uintptr_t)t->mem + base, bytes);   // other images over the range are uploaded again once the write is done (the copy's own image is gpu_owned: it keeps its content)
+    vka_tex_gw_opaque((uint64_t)(uintptr_t)t->mem + base, extent);   // other images over the range are uploaded again once the write is done (the copy's own image is gpu_owned: it keeps its content)
     static _Atomic unsigned logs; unsigned n = atomic_fetch_add(&logs, 1);
     if (n < 8 || !(n & 1023)) VLOG("buffer -> texture copy #%u into serial %llu %ux%u format %#x level %u layer %u: mirrored into its block-linear storage %p+%#llx (%#llx bytes)", n + 1, (unsigned long long)im->serial, im->w, im->h,
-                                   im->d.format, level, layer, (void *)t->mem, (unsigned long long)base, (unsigned long long)bytes);
+                                   im->d.format, level, layer, (void *)t->mem, (unsigned long long)base, (unsigned long long)extent);
     return 1;
 }
 
-// PEANUTS begin(upstream-candidate): linear alias sync (DM_VK_ALIAS_SYNC, live; experimental and off by default). On the Switch two linear textures of other shapes over the same bytes are one
-// memory: Snowdrop (Mario + Rabbids Sparks of Hope) packs 4 R8 texels in one RGBA8 texel of its half-resolution ambient chain (640x360 R8 and 160x360 RGBA8, both 640-byte
-// rows, over one storage) and reads one as the other. Here they are two images (same_shape: other shape), so what the GPU drew through one never reached the other: the lit
-// shaders' occlusion input read 0 and the shade was black. With the switch on, a GPU write into such a texture queues it; at the next point with no pass open (the pass's end,
-// a dispatch, the next pass's begin, the submission's end: vka_tex_alias_flush) its bytes go through scratch memory into every live sibling of the same byte layout (same
-// storage, same row bytes and stride, same rows; one level, layer and sample; uncompressed colour; at most AS_MAX bytes), which is exact for linear layouts. The sibling is
-// marked GPU-written without being queued itself (no ping-pong); a newer write into a sibling drops the older entry.
-//
-// Two queues, on purpose: this one (g_as) and the block-compressed alias queue above (g_bc_sync, bc_sync_*). They differ in the match rule, the copy and the flush time, and
-// they never match one image pair: g_as takes only uncompressed 1x1-block textures (as_shape), g_bc_sync pairs an uncompressed source with a block-compressed twin.
-//  - match: g_bc_sync matches by size in blocks (bc_alias_match: the source's texel is the twin's block; all levels and layers); g_as matches by byte layout (as_match: same row
-//    bytes, stride and rows, one level, layer and sample), and a twin of other texel size cannot be copied image to image, so the copy goes through scratch memory with barriers.
-//  - flush on dev: g_bc_sync is lazy. A draw or dispatch flushes the entries whose compressed twin it samples (bc_sync_reads in vka_draw.c, PR #824; the pass ends when it must);
-//    vka_tex_prepare flushes what is left at the start of the next submission ("submit (previous)"). g_as is eager: only at a point with no pass open (the pass's end, the next pass's
-//    begin, a dispatch before and after, vka_tex_writeback at the submission's end), because a texture that shares storage can be read through any bind (no id-to-twin map) and the
-//    copy cannot be recorded inside a pass. Folding them would give the linear copy the compressed queue's per-read filter, which cannot name its readers, or make every
-//    compressed read end the pass for the linear copies.
-//  - order: the two flush independently; each flush is recorded in command order, so a copy recorded earlier is done before a read recorded later. The one link between them is
-//    as_flush_locked: a sibling it fills is queued for g_bc_sync, so a block-compressed twin of that sibling gets its bytes at its next read.
-enum { AS_N = 64, AS_MAX = 16u << 20 };
-static vka_img *g_as[AS_N]; static int g_nas; static _Atomic int g_as_any;   // under g_tmu (g_as_any: a hint read unlocked)
-static int as_on(void) {   // Experimental: opt in only with DM_VK_ALIAS_SYNC=1; this checkout has no alias_sync profile key.
-    int on = VKA_ENV("DM_VK_ALIAS_SYNC", 0);
-    static _Atomic int last = -1;
-    int prev = atomic_load_explicit(&last, memory_order_relaxed);
-    if (on != prev && atomic_compare_exchange_strong_explicit(&last, &prev, on, memory_order_relaxed, memory_order_relaxed)) {
-        char b[32]; int env = vka_env_str("DM_VK_ALIAS_SYNC", b, sizeof b) && b[0];
-        if (on || env || prev >= 0) VLOG("alias sync: %s (%s)", on ? "on" : "off", env ? "env" : "default");
-    }
-    return on;
-}
-static uint64_t as_stride(const vka_img *im) { return im->d.stride ? im->d.stride : (uint64_t)im->w * im->f.bpb; }
-static int as_shape(vka_img *im) {
-    return im && im->mem && im->img && im->inited && (im->d.flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)) && im->d.target == NVN_TEXTURE_TARGET_2D &&
-           im->levels == 1 && im->layers == 1 && im->depth <= 1 && im->samples <= 1 && im->f.kind < 3 && im->f.bw == 1 && im->f.bh == 1 && im->f.bpb && im->aspect == VK_IMAGE_ASPECT_COLOR_BIT &&
-           !im->par && !im->rsc && !im->soft && !im->base && !im->rs && !im->vpool && !im->is_video && !im->pdead && !img_pool_dead(im);
-}
-static int as_match(vka_img *s, vka_img *o) {   // o takes s's bytes: another shape or format of the same byte layout (both as_shape)
-    if (!o || o == s || o->mem != s->mem || !as_shape(o) || (o->f.vk == s->f.vk && o->w == s->w)) return 0;
-    uint64_t row = (uint64_t)s->w * s->f.bpb;
-    return (uint64_t)o->w * o->f.bpb == row && o->h == s->h && as_stride(o) == as_stride(s) && row * s->h <= AS_MAX &&
-           (s->usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) && (o->usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT);
-}
-// Diagnostic only (never changes what as_shape / as_match accept): the first condition of as_shape (as_match) that fails, as words, or NULL when it holds
-static const char *as_shape_why(vka_img *im) {
-    if (!im->mem) return "no storage"; if (!im->img) return "no VkImage"; if (!im->inited) return "not initialised";
-    if (!(im->d.flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET))) return "not linear";
-    if (im->d.target != NVN_TEXTURE_TARGET_2D) return "not 2D"; if (im->levels != 1) return "more than 1 level"; if (im->layers != 1 || im->depth > 1) return "more than 1 layer or depth";
-    if (im->samples > 1) return "multisampled"; if (im->f.kind >= 3) return "colour kind >= 3"; if (im->f.bw != 1 || im->f.bh != 1) return "block-compressed"; if (!im->f.bpb) return "no texel size";
-    if (im->aspect != VK_IMAGE_ASPECT_COLOR_BIT) return "not a colour aspect"; if (im->par) return "level child"; if (im->rsc) return "scaled (rsc)"; if (im->soft) return "soft"; if (im->base) return "sparse (base)";
-    if (im->rs) return "scaled (rs)"; if (im->vpool) return "vpool"; if (im->is_video) return "video"; if (im->pdead) return "pool dropped"; if (img_pool_dead(im)) return "pool dropped (img_pool_dead)";
-    return NULL;
-}
-static const char *as_match_why(vka_img *s, vka_img *o) {   // sibling o of the written s (as_shape_why(s) is NULL)
-    const char *w = as_shape_why(o); if (w) return w;
-    if (o->f.vk == s->f.vk && o->w == s->w) return "same format and width";
-    if ((uint64_t)o->w * o->f.bpb != (uint64_t)s->w * s->f.bpb) return "row bytes differ";
-    if (o->h != s->h) return "rows differ";
-    if (as_stride(o) != as_stride(s)) return "stride differs";
-    if ((uint64_t)s->w * s->f.bpb * s->h > AS_MAX) return "larger than the 16 MiB limit";
-    if (!(s->usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT)) return "written image lacks TRANSFER_SRC";
-    if (!(o->usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) return "sibling lacks TRANSFER_DST";
-    return NULL;
-}
-static void as_reject_log(vka_img *im) {   // once per (written, sibling) pair, 16 lines in all (under g_tmu): a live sibling over the same storage that the gate rejects
-    enum { AS_DIAG_MAX = 16 };
-    static struct { uint64_t a, b; } seen[AS_DIAG_MAX]; static int nseen;
-    if (nseen >= AS_DIAG_MAX || !im || !im->mem || !(im->d.flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET))) return;
-    const char *ws = as_shape_why(im);
-    int lk;
-    for (vka_img *o = live_first(im->mem, &lk); o && nseen < AS_DIAG_MAX; o = live_next(o, im->mem, &lk)) {
-        if (o == im || o->mem != im->mem || (o->f.vk == im->f.vk && o->w == im->w && o->h == im->h)) continue;   // (the same shape is the same image: nothing to sync)
-        int k = 0; while (k < nseen && !(seen[k].a == im->serial && seen[k].b == o->serial)) k++;
-        if (k < nseen) continue;
-        const char *why = ws ? ws : as_match_why(im, o);
-        if (!why) continue;   // accepted
-        seen[nseen].a = im->serial; seen[nseen++].b = o->serial;
-        VLOG("alias sync: candidate rejected: %s%s: written serial %llu %ux%u VkFormat %d (%llu-byte rows, stride %llu, %u rows, usage copy src %d dst %d) and sibling serial %llu %ux%u VkFormat %d (%llu-byte rows, stride %llu, %u rows, usage copy src %d dst %d) over the same storage %#llx (%d of %d logged)",
-             ws ? "written image: " : (as_shape_why(o) ? "sibling: " : ""), why, (unsigned long long)im->serial, im->w, im->h, im->f.vk, (unsigned long long)im->w * im->f.bpb, (unsigned long long)as_stride(im), im->h,
-             !!(im->usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT), !!(im->usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT),
-             (unsigned long long)o->serial, o->w, o->h, o->f.vk, (unsigned long long)o->w * o->f.bpb, (unsigned long long)as_stride(o), o->h,
-             !!(o->usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT), !!(o->usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT), (unsigned long long)(uintptr_t)im->mem, nseen, AS_DIAG_MAX);
-        if (ws) break;   // (the written image itself fails: the first sibling shows it)
-    }
-}
-static void as_queue_locked(vka_img *im) {
-    as_reject_log(im);
-    if (!as_shape(im)) return;
-    int lk, has = 0;
-    for (vka_img *o = live_first(im->mem, &lk); o && !has; o = live_next(o, im->mem, &lk)) has = as_match(im, o);
-    if (!has) return;
-    int dup = 0;
-    for (int i = 0; i < g_nas; i++) {
-        vka_img *q = g_as[i];
-        if (q == im) dup = 1;
-        else if (q && q->mem == im->mem && as_match(im, q)) { g_as[i] = NULL; unref_locked(q); }   // this newer write wins over a sibling's queued one
-    }
-    if (dup) return;
-    if (g_nas == AS_N) { VRED_ONCE("alias sync: more than %d textures wait for a copy into their aliases: the rest are skipped until the next flush", AS_N); return; }
-    im->refs++; g_as[g_nas++] = im; atomic_store(&g_as_any, 1);
-}
-static void as_cancel_locked(vka_img *im) {   // a pool drop's forced free: the queue's reference goes with it
-    for (int i = 0; i < g_nas; i++) if (g_as[i] == im) g_as[i] = NULL;
-}
-static void as_flush_locked(VkCommandBuffer cb) {
-    if (!g_nas) return;
-    int any = 0;
-    for (int i = 0; i < g_nas; i++) {
-        vka_img *s = g_as[i];
-        if (!s) continue;
-        vka_span sp; int have = 0, lk;
-        uint64_t row = (uint64_t)s->w * s->f.bpb, n = row * s->h;
-        for (vka_img *o = cb && as_shape(s) ? live_first(s->mem, &lk) : NULL; o; o = live_next(o, s->mem, &lk)) {
-            if (!as_match(s, o) || !img_own(o, cb)) continue;   // (a zero-shared sibling gets memory of its own first)
-            if (!have) {
-                if (!vka_scratch(n, 16, &sp)) { VRED_ONCE("alias sync: no scratch memory for %llu bytes: texture serial %llu's GPU content does not reach its aliases", (unsigned long long)n, (unsigned long long)s->serial); break; }
-                VkBufferImageCopy c = {sp.off, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {s->w, s->h, 1}};   // tightly packed rows of row bytes
-                vka_barrier(cb); vk.vkCmdCopyImageToBuffer(cb, s->img, VK_IMAGE_LAYOUT_GENERAL, sp.buf, 1, &c); vka_barrier(cb);
-                s->last_fence = vka_fence_last(); have = any = 1;
-            }
-            VkBufferImageCopy c = {sp.off, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {o->w, o->h, 1}};
-            vk.vkCmdCopyBufferToImage(cb, sp.buf, o->img, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
-            o->gpu_owned = 1; o->last_fence = vka_fence_last();   // (its content is the GPU's now; not queued itself: no copy back the other way)
-            bc_sync_queue_locked(o);   // (the same as vka_img_written_at for a GPU write: a block-compressed twin of this sibling, if it has one, is synced at its next read or the next submission; g_as is not touched)
-            if (s->wb_pending && !o->wb_pending) o->wb_fence = vka_fence_last();   // (s's copy-back in this submission puts the same bytes in the storage: vka_wbfollow.h)
-            static struct { uint64_t a, b; } seen[32]; static int nseen; static uint64_t ncopy; ncopy++;   // (under g_tmu)
-            int k = 0; while (k < nseen && !(seen[k].a == s->serial && seen[k].b == o->serial)) k++;
-            if (k == nseen && nseen < 32) {
-                seen[nseen].a = s->serial; seen[nseen++].b = o->serial;
-                VLOG("alias sync: frame %llu linear texture serial %llu %ux%u VkFormat %d written by the GPU: its bytes copied into serial %llu %ux%u VkFormat %d over the same storage %#llx (%llu-byte rows, stride %llu, %u rows; %llu copies so far; DM_VK_ALIAS_SYNC=0: off)",
-                     (unsigned long long)vka_frame(), (unsigned long long)s->serial, s->w, s->h, s->f.vk, (unsigned long long)o->serial, o->w, o->h, o->f.vk,
-                     (unsigned long long)(uintptr_t)s->mem, (unsigned long long)row, (unsigned long long)as_stride(s), s->h, (unsigned long long)ncopy);
-            }
-        }
-        unref_locked(s);
-    }
-    g_nas = 0; atomic_store(&g_as_any, 0);
-    if (any) vka_barrier(cb);   // the copies before whatever samples the aliases next
-}
-void vka_tex_alias_flush(VkCommandBuffer cb) {   // the recording thread, no pass open in cb
-    if (!atomic_load_explicit(&g_as_any, memory_order_relaxed)) return;
-    pthread_mutex_lock(&g_tmu); as_flush_locked(cb); pthread_mutex_unlock(&g_tmu);
-}
-// PEANUTS end
 static void img_written_core(vka_img *im, int color_level, int bc_mode, const bc_rect *rc, const char *file, int line) {   // PEANUTS: bc_mode 0=full, 1=rect, 2=deferred
     if (!im) return;
     if (im->par) {
@@ -3425,7 +3297,6 @@ static void img_written_core(vka_img *im, int color_level, int bc_mode, const bc
     im->last_fence = vka_fence_last();
     if (bc_mode == 0) bc_sync_queue_locked(im); // PEANUTS (PR #167)
     else if (bc_mode == 1) bc_sync_queue_rect_locked(im, rc);   // PEANUTS: subregion BC alias sync
-    if (as_on()) as_queue_locked(im);   // PEANUTS(upstream-candidate): linear aliases of another shape over its storage (as_queue_locked)
     if (atomic_load_explicit(&vka_rb_track, memory_order_relaxed)) rb_written_locked(im);   // PEANUTS: texture readback: the write, its batch and (from the site's vka_rb_color) a colour target's use are noted, once a companion has asked for a texture
     if (img_wb_kind(im)) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 32)   // which GPU writes a copied-back linear texture takes (the copy-back covers the whole image)
         VLOG("linear texture serial %llu %ux%u format %#x: GPU write at frame %llu (%s:%d)%s", (unsigned long long)im->serial, im->w, im->h, im->d.format,
@@ -3446,7 +3317,6 @@ void vka_img_written_rect_at(vka_img *im, int color_level, uint32_t lv, uint32_t
 void vka_img_color_written_nobc_at(vka_img *im, int color_level, const char *file, int line) { img_written_core(im, color_level, 2, NULL, file, line); }   // PEANUTS
 void vka_tex_writeback(VkCommandBuffer cb) {
     pthread_mutex_lock(&g_tmu);
-    as_flush_locked(cb);   // PEANUTS(upstream-candidate): linear aliases written since the last flush, before the copy-backs (DM_VK_ALIAS_SYNC)
     int any = 0;
     for (int i = 0; i < g_nwb; i++) {
         vka_img *im = g_wb[i];

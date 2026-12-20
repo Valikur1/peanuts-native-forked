@@ -405,6 +405,13 @@ Frame pacing: the host's frame step, engine frame limiters, present intervals an
 - **Fix:** the host's present draws the overlay into the game's own images (`vka_present.c` `ovl_draw`, `nxhost_overlay_set`): the launcher draws each block (the build tag top left, the items top right) with the same styled `TextView`, never attached, into a bitmap only when its text or a colour changed (`Overlay.Block`), and hands the premultiplied pixels over through JNI; each present (generated frames too) copies a changed block into a small overlay image and draws the blocks over the picture in their corners with the rotated copy's shaders, a premultiplied blend and a render area of just the blocks (placement for every preTransform: `vka_ovl.h`, `dm/host/tests/t_android_ovl.c`). The app's window then stays still while the game runs, and the overlay costs one small draw in the present's own submission. The views show it only while the present has not drawn it yet or does not (`nxhost_overlay_state`: `DM_VK_OVERLAY=0`, live; a failed image or pipeline, logged red); their text is set only when it changed. The swapchain images always get attachment views now (FSR switched on during a run no longer needs a new swapchain first).
 - **Found on:** [Donkey Kong Bananza](../../dm/games/040074A01BF12000/README.md) (issue #34, AYN Thor). Open: the phone comparison (overlay on with the present drawing it, `DM_VK_OVERLAY=0`, overlay off).
 
+### Duplicate work when the launcher refreshes the frame-time graph
+
+- **Symptom:** refreshing a stats block with a graph reads and sorts the same frame-time window twice under the graph lock.
+- **Cause:** `peanuts_ovl_block` painted the launcher's pixels and its packed copy separately. The two could also use different samples if a frame arrived between reads.
+- **Fix:** draw the bars once after moving the margin rows, then copy the painted rows without their padding. `pn_graph_frame` still refreshes the bars between launcher updates.
+- **Found on:** the host overlay test (`t_peanuts_graph.c`) with a count of the frame-time reads and a comparison of the painted pixels.
+
 ## CPU cost and pacing
 
 ### Arena buffer ownership on allocation
@@ -572,6 +579,15 @@ Frame pacing: the host's frame step, engine frame limiters, present intervals an
 - **Fix:** a build-specific rewriter patch can set `limit_only` in its `FRAME_STEP` callback. The loader uses `FPS_LIMIT_STATE_OFF` to publish the selected host cap. It does not enable the host frame step or change the game's present interval. The value updates when the player changes the cap. A cap of zero means Game owned. Use this method only on profiles without `thermal_cap 1`: thermal throttling does not update the selected cap.
 - **Found on:** [Hyrule Warriors: Definitive Edition](../../dm/games/0100AE00096EA000/README.md), update 1.0.1, on an AYN Thor with Turnip 27.0.0-R2.
 - **Check:** No profile opts in yet. The Android `main` rewrite outputs for Hyrule Warriors: Age of Calamity 1.3.0 (with a frame step) and Super Mario Bros. Wonder 1.2.1 (without one) match `dev` at `9fd22cd8` byte for byte, except for `build_src.sha256`. The earlier rewriter was kept in `dm/tools/rewriter_equiv/patch_nso.py.f9d6c1b9b897` so existing packs stayed current, until the Unity 2018 ThreadedStreamBuffer rule went on for every Unity 2018 module and changed the output there (the copy went then).
+
+### Per-submission costs on the replay thread in a game that submits many times a frame (Android)
+
+- **Symptom:** (Android) Rhythm Heaven Groove's RPG mode, which hands over about 24 to 46 small submissions a frame, runs below 60 fps with the replay thread busy; a `simpleperf` profile of the replay thread puts about 14 % in `vka_fence_post` (most of it the futex call of a condition-variable wake) and about 5 % in `vka_up_throttle` (the driver's timeline query).
+- **Cause:** both run at every submission. `vka_fence_post` woke the completion thread with `pthread_cond_broadcast` each time, also while that thread was awake and busy with an earlier fence, where the wake does nothing. `vka_up_throttle` asked the upload timeline how far it had got (an ioctl on the driver) before it summed the staging in flight, also when all staging together was under the cap and there was nothing to wait for.
+- **Fix:** `vka_dev.c` with `vka_compwake.h`: the completion thread marks when it sleeps on `g_scv` (`g_comp_idle`, under `g_fmu`), and `vka_fence_post` wakes it only then; awake, it reads `g_submitted` under the same lock before it sleeps again, so no fence is missed. `vka_up_throttle` first sums every batch's staging, finished or not, and returns at once when that is under `DM_VK_UPLOAD_INFLIGHT_MB`; only above it does it ask the timeline, as before.
+- **Check:** Upstream reported: on a build of `dev` (9a70c629) with this change and the other replay changes of its series (wait spins, submission costs), Rhythm Heaven Groove RPG mode at 60 fps, a `simpleperf` profile of the replay thread over 10 s: `vka_fence_post` 0.13 % (about 14 % before), `vka_up_throttle` 0.14 % (about 5 % before); again on a build with `vka_compwake.h`: 0.18 % and 0.33 %. `t_android_compwake` (`vka_compwake.h`): 200,000 fences posted while a consumer takes them in batches, no fence missed, fewer wakes than fences.
+- **Found on (upstream):** [Rhythm Heaven Groove](../../dm/games/0100D9F01D474000/README.md) RPG mode on a Lenovo TB520FU (Snapdragon 8 Gen 3, 16 GB, Android 17) with Turnip.
+
 
 ### A pace line's "submission start" that was the GPU (Android)
 
