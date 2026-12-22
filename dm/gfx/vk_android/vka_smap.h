@@ -64,11 +64,19 @@ static inline void vksm_del_scoped(vksm *m, vksm_epochs epochs, uint64_t serial)
     if (vksm_del(m, serial)) atomic_fetch_add_explicit(&epochs[vksm_epoch_bucket(serial)], 1, memory_order_release);
 }
 // PEANUTS end
+// A single mapping can use the original serial only when it still names this image.
+static smap_ent *vksm_single(const vksm *m, VKA_SMAP_IM *im) {
+    if (im->smap_n != 1 || !im->serial) return NULL;
+    smap_ent *e = vksm_get(m, im->serial);
+    return e && e->im == im ? e : NULL;
+}
 // Every entry of im out; how many.
 // PEANUTS: the image counts its entries (smap_n, a field of VKA_SMAP_IM kept by put and del; one map an image type), so an image with none costs nothing and the scan
 // ends at its last entry. Before, every image let go scanned the whole table under the includer's lock: Breath of the Wild streaming terrain textures (Thor, 2026-11-18,
 // 30 s profile) spent 3.2 s of CPU here in nvnTextureFinalize on the game's threads while the replay thread waited 5.5 s for the lock (stalls of 50-140 ms)
 static int vksm_del_im(vksm *m, VKA_SMAP_IM *im) {
+    smap_ent *only = vksm_single(m, im);
+    if (only) { vksm_del_ent(m, only); return 1; }
     int n = 0; uint32_t want = im->smap_n;
     for (size_t i = 0; n < (int)want && i < m->cap; i++) if (m->e[i].serial && m->e[i].serial != VKSM_TOMB && m->e[i].im == im) { vksm_del_ent(m, &m->e[i]); n++; }
     return n;

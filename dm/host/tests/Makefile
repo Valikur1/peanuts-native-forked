@@ -141,6 +141,7 @@ run: $(B)/t_language $(B)/t_motion $(B)/t_heap_size $(B)/t_touch $(B)/t_gesture 
 	$(B)/t_android_bindprog
 # PEANUTS: coalesced inline uniform buffer updates
 	$(B)/t_android_ubdefer
+	$(B)/t_android_ubext
 	$(B)/t_android_place
 	$(B)/t_android_ovl
 	$(B)/t_android_pace
@@ -853,7 +854,9 @@ $(B)/t_android_memu: t_android_memu.c $(VKA)/vka_memu_spv.c $(VKA)/vka_memu_spv.
 $(B)/t_android_spvpatch: t_android_spvpatch.c $(VKA)/vka_spvpatch.c $(VKA)/vka_spvpatch.h $(VKA)/vka_selftest_spv.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_spvpatch.c $(VKA)/vka_spvpatch.c
 # PEANUTS begin: coalesced inline uniform buffer updates (dm/gfx/vk_android/vka_ub_defer.h)
-run: $(B)/t_android_ubdefer
+run: $(B)/t_android_ubdefer $(B)/t_android_ubext
+$(B)/t_android_ubext: t_android_ubext.c $(VKA)/vka_ubext.h | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_ubext.c
 $(B)/t_android_ubdefer: t_android_ubdefer.c $(VKA)/vka_ub_defer.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_ubdefer.c
 # PEANUTS end

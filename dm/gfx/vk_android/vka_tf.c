@@ -65,7 +65,7 @@ static vka_shader *make_variant(vka_shader *s, const vka_tf_layout *lay, char *e
     uint32_t *o = w ? vka_spv_xfb(w, nb / 4, lay, g_max_loc, &on, err, errn) : NULL;
     int ok = o != NULL; free(w); free(o);
     if (ok && (v = calloc(1, sizeof *v))) {
-        *v = *s; memset(v->mods, 0, sizeof v->mods); memset(v->frz, 0, sizeof v->frz); v->vin = v->fout = NULL; v->img = NULL; v->tex = NULL; v->gslink = NULL;
+        *v = *s; v->ubext.n = 0; memset(v->mods, 0, sizeof v->mods); memset(v->frz, 0, sizeof v->frz); v->vin = v->fout = NULL; v->img = NULL; v->tex = NULL; v->gslink = NULL;
         v->gs_claim = VK_NULL_HANDLE; v->memu_d = NULL; v->key = s->key ^ VKA_TF_KEY_XOR;
     } else if (ok) snprintf(err, errn, "no memory");
     return v;
