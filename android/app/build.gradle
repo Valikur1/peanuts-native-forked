@@ -54,20 +54,20 @@ if (nxAppId && !(nxAppId ==~ /[a-z][a-z0-9]*/)) throw new GradleException("nxApp
 // and carries its own version in App Info, so the phone names the build that is on it.
 def nxForked = providers.gradleProperty('nxForked').getOrElse('false') == 'true'
 // PEANUTS: the fork's own version, in the fork's own convention (FORKED-VERSION at the repo root):
-// v<major>.<step>, the step 1..9 and then the major one up (v2.1, ..., v2.9, v3.1, ...). It is what the
+// v<major>.<step>, including a zero step at a new major (v2.9, v3.0, v3.1, ...). It is what the
 // app shows and what App Info's versionName reads, so the file on the phone names the build that is
 // on the phone. peanuts/VERSION stays the upstream version a fork records what it was made from.
 // The updater compares only X.Y.Z (UpdateCheck.APP), so a two-part fork version never makes the app
 // offer to "update" itself to the upstream build it already carries: pick() drops a version it cannot read.
 def forkedVersionFile = file('../../FORKED-VERSION')
 def forkedVersion = providers.gradleProperty('nxForkedVersion').getOrElse(forkedVersionFile.isFile() ? forkedVersionFile.text.trim() : '')
-if (nxForked && !(forkedVersion ==~ /v\d{1,3}\.[1-9]\d{0,2}/)) throw new GradleException("nxForked needs a version v<major>.<step> (v2.1 ... v2.9, then v3.1): FORKED-VERSION says '$forkedVersion'")
+if (nxForked && !(forkedVersion ==~ /v\d{1,3}\.(0|[1-9]\d{0,2})/)) throw new GradleException("nxForked needs a version v<major>.<step> (v2.9, v3.0, v3.1): FORKED-VERSION says '$forkedVersion'")
 def nxForkedId = nxForked && nxApp == 'peanuts' ? "Peanuts Forked ${forkedVersion}" : ''
 // The fork's versionName is its own (v2.1), which is what App Info shows; versionCode is what Android
 // compares to decide an update installs over what is there. -PnxVersionCode still overrides both.
 def nxLabelVersion = nxForked ? forkedVersion : nxVersion   // "v2.1", the fork's own convention, as App Info shows it
 // vX.Y takes the same shape as an upstream X.Y.0 (X*10^7 + Y*10^5), so a fork always sits above the
-// 200003 every earlier fork was patched to and rises v2.1 -> v2.9 -> v3.1 with no special case.
+// 200003 every earlier fork was patched to and rises v2.9 -> v3.0 -> v3.1 with no special case.
 // Written as plain statements, not a closure or a method: `def x = cond ? { ... } : null` gives x
 // the closure itself, and versionCode would be handed that instead of a number.
 if (nxForked && providers.gradleProperty('nxVersionCode').orNull == null) {
