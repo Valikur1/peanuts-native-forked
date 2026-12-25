@@ -473,6 +473,13 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Check:** `make -C dm/gfx/tests GAME=<id> check_t_upload_budget` uses actual Metal uploads during an open render pass, with direct and deferred encoding and Metal validation. A 2 GiB burst retained 2,048 MiB before the fix; afterwards it peaks at 384 MiB and retains only the three reusable blocks (96 MiB) after upload completion, before the rendering fence. It also checks every uploaded pixel and the render pass's clear. For a game, capture both frequent `phys_footprint` samples and the kernel's peak ledger; the existing `resident` log label denotes footprint, and staging blocks `created in total` is cumulative, not live memory.
 - **Found on:** [The Legend of Zelda: Tears of the Kingdom](../../dm/games/0100F2C0115B6000/README.md#memory), investigating issue #147. Mac reproduction and device validation are tracked in the game note.
 
+### Quad lists expanded into scratch memory per draw (Android)
+
+- **Symptom:** a level load can hold gigabytes of scratch in one submission when it repeatedly draws large quad lists.
+- **Experiment:** `DM_VK_QUAD_SHARE=1` shares a 6 MiB index pattern for consecutive lists and reuses identical expansions within a submission. The fork defaults to `0` (off); it has not been tested on a device. Line loops and unsupported lists keep the existing path.
+- **Upstream evidence:** [PR #3773](https://github.com/igawa6/peanuts-native/pull/3773) reports Mario Golf: Super Rush on an AYN Thor with Turnip: scratch peak 2,816 to 112 MiB, without a significant FPS change. The system driver and other games were not checked there. This is not a measurement of the fork.
+- **Check:** `python3 -m unittest peanuts.tests.test_quad_share` exercises the production emission block with mocked Vulkan; the draw-range host test checks the pattern and wrap rejection. Real GPU and multi-game tests remain open.
+
 ### Placed pools commit what the game only reserved
 
 - **Symptom:** on the phone, `MemAvailable` falls under a few hundred MB right after a game's first frames, with most of the Vulkan memory in placed pools (`memory: placed pools … MiB` lines, `DM_VK_MEMLOG`) and most of the process's PSS in `/dev/kgsl-3d0` mappings.

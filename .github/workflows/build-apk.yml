@@ -105,13 +105,13 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Check the v3.0 Vesperia profile and title list
+      - name: Check the v3.1 profiles and title list
         run: |
           set -euo pipefail
-          test "$(cat FORKED-VERSION)" = v3.0
-          python3 -m unittest peanuts.tests.test_vesperia_profile peanuts.tests.test_address_space dm.tools.tests.test_android_games peanuts.tests.test_tex_follow_reinit
+          test "$(cat FORKED-VERSION)" = v3.1
+          python3 -m unittest peanuts.tests.test_vesperia_profile peanuts.tests.test_address_space dm.tools.tests.test_android_games peanuts.tests.test_tex_follow_reinit peanuts.tests.test_spiritfarer_profile peanuts.tests.test_quad_share
           python3 dm/peanuts/profile/gen_runtime_profile.py check-all
-          sh peanuts/scripts/check-profiles.sh 01002C0008E52000
+          sh peanuts/scripts/check-profiles.sh 01002C0008E52000 0100BD400DC52000
           python3 peanuts/scripts/games_catalog.py --check
 
       # PEANUTS: the fork APK's signing chain needs this. fix_dex_and_sign.py (the v2 signer) and
@@ -345,7 +345,7 @@ jobs:
             # a build that loses any of them stops here.
             for t in 010043B013C5C000 010036E00FB20000 0100E65002BB8000 0100183010F12000 \
                      010029B0118E8000 01006FE013472000 0100965017338000 \
-                     010076F0049A2000 010093801237C000 0100E21011446000 01002C0008E52000; do
+                     010076F0049A2000 010093801237C000 0100E21011446000 01002C0008E52000 0100BD400DC52000; do
               n=$(unzip -l /tmp/tools.zip | grep -c "dm/games/$t/")
               echo "$t: $n files in tools.zip"
               if [ "$n" -lt 1 ]; then echo "::error::the APK is missing $t"; exit 1; fi
@@ -470,20 +470,23 @@ jobs:
           # and that its embedded Vesperia runtime profile matches this source.
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$OUT" > "$RUNNER_TEMP/signature.txt"
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$OUT" > "$RUNNER_TEMP/badging.txt"
-          grep -F "package: name='dev.nxnative.android.pforked' versionCode='30000000' versionName='v3.0'" "$RUNNER_TEMP/badging.txt"
+          grep -F "package: name='dev.nxnative.android.pforked' versionCode='30100000' versionName='v3.1'" "$RUNNER_TEMP/badging.txt"
           unzip -p "$OUT" assets/pack/tools.zip > "$RUNNER_TEMP/final-tools.zip"
-          python3 -c 'import sys,zipfile; titles=open(sys.argv[1]).read().split(); names=set(zipfile.ZipFile(sys.argv[2]).namelist()); missing=[x for x in titles if "dm/games/"+x+"/game.tsv" not in names]; print("Bundled release profiles:",len(titles),"missing:",missing); assert not missing and "01002C0008E52000" in titles' peanuts/release-titles.txt "$RUNNER_TEMP/final-tools.zip"
+          python3 -c 'import sys,zipfile; titles=open(sys.argv[1]).read().split(); names=set(zipfile.ZipFile(sys.argv[2]).namelist()); missing=[x for x in titles if "dm/games/"+x+"/game.tsv" not in names]; print("Bundled release profiles:",len(titles),"missing:",missing); assert not missing and "01002C0008E52000" in titles and "0100BD400DC52000" in titles' peanuts/release-titles.txt "$RUNNER_TEMP/final-tools.zip"
           python3 dm/peanuts/profile/gen_runtime_profile.py profile 01002C0008E52000 "$RUNNER_TEMP/expected-profile.bin"
           unzip -p "$OUT" assets/profiles/01002C0008E52000.profile.bin > "$RUNNER_TEMP/apk-profile.bin"
           cmp "$RUNNER_TEMP/expected-profile.bin" "$RUNNER_TEMP/apk-profile.bin"
+          python3 dm/peanuts/profile/gen_runtime_profile.py profile 0100BD400DC52000 "$RUNNER_TEMP/spirit-profile.bin"
+          unzip -p "$OUT" assets/profiles/0100BD400DC52000.profile.bin > "$RUNNER_TEMP/apk-spirit-profile.bin"
+          cmp "$RUNNER_TEMP/spirit-profile.bin" "$RUNNER_TEMP/apk-spirit-profile.bin"
           echo "::notice::Verified fork APK $(basename "$OUT"): $(stat -c%s "$OUT") bytes; SHA-256 $(sha256sum "$OUT" | cut -d' ' -f1)"
 
       - name: Upload APK
         if: success()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: peanuts-forked-v3.0
-          path: Peanuts-Forked-v3.0.apk
+          name: peanuts-forked-v3.1
+          path: Peanuts-Forked-v3.1.apk
           if-no-files-found: error
           retention-days: 14
 
