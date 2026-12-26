@@ -1023,7 +1023,7 @@
       ],
       "readme_update": "1.0.2",
       "package": "v131072",
-      "companion": false,
+      "companion": true,
       "since": "0.2.0",
       "contributors": [
         "Filip722"
