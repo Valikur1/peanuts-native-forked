@@ -2305,6 +2305,20 @@ Finding, keying and translating shaders (`dm/gfx/tools/shader_split.py`, `dmsh_b
 - **Check:** `python3 -m unittest dm/gfx/tests/test_unity_stream.py` (stored, LZ4 and LZMA bundles, a node header across a block boundary, format 7 padding, `scan_whole` without `plain_blob`).
 - **Found on:** Ori and the Blind Forest: Definitive Edition (`010061D00DB74000`, `Data/data.unity3d`, GitHub issues #2572 and #2575): with one worker on a 12 GB phone, free memory fell from 9 GB to 2.3 GB within 10 s.
 
+### Graphics records exhaust memory during resumable shader scans (Android)
+
+- **Symptom:** A large shader scan can exhaust Scudo allocation classes or run out of memory even when Android reports free RAM.
+- **Cause:** A resumable scan kept hundreds of thousands of separately allocated graphics records and large batches of results in memory.
+- **Fix:** `shader_split.py` compresses eligible graphics records for resumable or reuse scans, groups retained blocks per input file after deduplication, and returns large targeted jobs one file at a time. Records stay individual in checkpoints and are expanded when the output package is written. If LZ4 is unavailable, the original bytes are retained instead. Adapted from upstream #3599.
+- **Check:** `python3 -m unittest dm.tools.tests.test_split_stream dm.tools.tests.test_split_resume peanuts.tests.test_split_reuse`. Synthetic tests compare packages and exercise large-targeted batching. Upstream reported an Overcooked scan on a Thor; this fork has not been tested on a phone for the change.
+
+### Unreal shader archives held twice during the split (Android)
+
+- **Symptom:** A game using large Unreal shader archives can be killed at "Finding the shaders", even with one worker.
+- **Cause:** The splitter read each decoded archive and then retained another copy of all its shaders until deduplication.
+- **Fix:** Eligible decoded archive files are mapped read-only; `ue_shaders` yields records as views, and `LastShaders` retains the last entry for each key as records arrive. Version-1 archives and data without a directly mappable file still require an in-memory read or decode. Unreal archive views are not additionally compressed for resumable scans, avoiding duplicate representations when both optimizations are active. Adapted from upstream #3943.
+- **Check:** `python3 -m unittest dm.tools.tests.test_split_ue_memory dm.tools.tests.test_split_stream`. Synthetic archives cover output equality, version-1 archives, duplicate keys, mapping lifetime, resume and the combined compression path. No fork device or game-archive test yet.
+
 ### Build-time OOM during shader_split.py on large titles (Android)
 
 <!-- PEANUTS: an entry of this fork. -->

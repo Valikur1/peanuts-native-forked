@@ -51,15 +51,9 @@ on:
         description: 'Build one libnxhost.so for all titles (-PnxGenericHost=true)'
         type: boolean
         default: true
-  # PEANUTS: no push trigger. It was here so the workflow could be started by pushing
-  # it -- a workflow_dispatch run needed the file on the default branch, which the fork's
-  # rules did not allow at the time. The file is on main now, so dispatch works and the
-  # push trigger only ever fired by accident: 33 of 40 runs in one day were pushes, and
-  # most were documentation commits that each built a full ~250 MB APK for nothing.
-  #
-  # A build is now started on purpose: the Actions tab's Run workflow button, or
-  # `gh workflow run build-apk.yml --ref <branch>`. If a change to this file needs to
-  # prove itself, use that -- do not reintroduce a catch-all push trigger.
+  # A push that changes this workflow on these branches starts one build. Ordinary
+  # source/documentation pushes do not. Do not also dispatch a run for the same push.
+  # A manual dispatch remains available for a build that did not change this file.
   push:
     branches: [main, 'arena/d023eb76-peanuts-native-forked']
     paths:
@@ -105,10 +99,12 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Check the v3.1 profiles and title list
+      - name: Check the v3.2 profiles and title list
         run: |
           set -euo pipefail
-          test "$(cat FORKED-VERSION)" = v3.1
+          python3 -m pip install --disable-pip-version-check --quiet lz4==4.4.5
+          test "$(cat FORKED-VERSION)" = v3.2
+          python3 -m unittest dm.tools.tests.test_split_stream dm.tools.tests.test_split_ue_memory
           python3 -m unittest peanuts.tests.test_vesperia_profile peanuts.tests.test_address_space dm.tools.tests.test_android_games peanuts.tests.test_tex_follow_reinit peanuts.tests.test_spiritfarer_profile peanuts.tests.test_quad_share
           python3 dm/peanuts/profile/gen_runtime_profile.py check-all
           sh peanuts/scripts/check-profiles.sh 01002C0008E52000 0100BD400DC52000
@@ -470,7 +466,7 @@ jobs:
           # and that its embedded Vesperia runtime profile matches this source.
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$OUT" > "$RUNNER_TEMP/signature.txt"
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$OUT" > "$RUNNER_TEMP/badging.txt"
-          grep -F "package: name='dev.nxnative.android.pforked' versionCode='30100000' versionName='v3.1'" "$RUNNER_TEMP/badging.txt"
+          grep -F "package: name='dev.nxnative.android.pforked' versionCode='30200000' versionName='v3.2'" "$RUNNER_TEMP/badging.txt"
           unzip -p "$OUT" assets/pack/tools.zip > "$RUNNER_TEMP/final-tools.zip"
           python3 -c 'import sys,zipfile; titles=open(sys.argv[1]).read().split(); names=set(zipfile.ZipFile(sys.argv[2]).namelist()); missing=[x for x in titles if "dm/games/"+x+"/game.tsv" not in names]; print("Bundled release profiles:",len(titles),"missing:",missing); assert not missing and "01002C0008E52000" in titles and "0100BD400DC52000" in titles' peanuts/release-titles.txt "$RUNNER_TEMP/final-tools.zip"
           python3 dm/peanuts/profile/gen_runtime_profile.py profile 01002C0008E52000 "$RUNNER_TEMP/expected-profile.bin"
@@ -485,8 +481,8 @@ jobs:
         if: success()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: peanuts-forked-v3.1
-          path: Peanuts-Forked-v3.1.apk
+          name: peanuts-forked-v3.2
+          path: Peanuts-Forked-v3.2.apk
           if-no-files-found: error
           retention-days: 14
 

@@ -192,15 +192,14 @@ def shader_sig(ctl, code):
 
 def package_record(ctl, code):
     """A shader's record in the package: 'BTCDBTCD', +0x28 control length, +0x2c code length, padded to 0x38, then the code area and the control section"""
-    rec = bytearray(b'BTCDBTCD' + bytes(0x30)); struct.pack_into('<2I', rec, 0x28, len(ctl), len(code)); rec += code + ctl
+    rec = bytearray(b'BTCDBTCD' + bytes(0x30)); struct.pack_into('<2I', rec, 0x28, len(ctl), len(code)); rec += code; rec += ctl   # one after the other: both may be views (ue_shaders)
     return rec
 
 EMPTY_RECORD = b'BTCDBTCD' + bytes(0x30)   # a shader whose code the package does not keep (DM_SPLIT_SELECTED): no code area, no control section; it keeps the map's numbering
 
-def record_problem(ctl, code):
+def record_problem(rec, code_len):
     """Why the shader's record would not read back as one record (dmsh_build.py cuts the package at each 'BTCDBTCD' and the record at the control magic), or None"""
-    rec = package_record(ctl, code)
-    if rec.find(CTL_MAGIC) != 0x38 + len(code): return 'the control magic appears in the code area, dmsh_build would split the record wrongly'
+    if rec.find(CTL_MAGIC) != 0x38 + code_len: return 'the control magic appears in the code area, dmsh_build would split the record wrongly'
     if rec.count(b'BTCDBTCD') != 1: return 'the record separator appears inside the record'
     return None
 
@@ -218,14 +217,25 @@ def keep_set():
     return keys | {ps for v in keys for ps in pairs.get(v, ())}
 
 KEEP = keep_set()
+RECORD_CODEC = None
+if os.environ.get('DM_SPLIT_RESUME') or (os.environ.get('PN_REUSE_DIR') and os.environ.get('PN_REUSE') != '0'):
+    try: import lz4.block as RECORD_CODEC
+    except ImportError: pass   # a split without the block codec keeps the original bytes
 
-def entry(where, st, ctl, code, key):
-    """One key's value in a scan's results: (where, stage, control section, code area, (shader_sig, record_problem, kept)). A shader whose code the package does not keep
-    (KEEP) keeps only what the tables need of it: the first 0x80 bytes of its code area (a pixel shader's SPH input map: ps_inputs, mesh_facts) and of its control section
-    (0x760 of a compute shader's: its thread group and shared memory). Task and mesh programs are kept whole (mesh_facts reads their code)"""
-    meta = (shader_sig(ctl, code), record_problem(ctl, code))
-    if KEEP is not None and key not in KEEP and st not in ('ts', 'ms'): return (where, st, ctl[:0x760 if st == 'cs' else 0x80], code[:0x80], meta + (False,))
-    return (where, st, bytes(ctl), bytes(code), meta + (True,))
+def entry(where, st, ctl, code, key, compress=True):
+    """One scan result: (where, stage, control, code, (shader_sig, record_problem, kept, compressed record or None)).
+    With KEEP, an omitted shader needs only the headers for the tables (0x760 of a compute control for its thread group and shared memory).
+    For resumable scans, keep a graphics record compressed until write_outputs. Only pixel inputs need its code header before then
+    (ps_inputs, mesh_facts). Compute, task and mesh shaders keep the fields the tables read as before."""
+    rec = package_record(ctl, code)
+    meta = (shader_sig(ctl, code), record_problem(rec, len(code)))
+    if KEEP is not None and key not in KEEP and st not in ('ts', 'ms'): return (where, st, ctl[:0x760 if st == 'cs' else 0x80], code[:0x80], meta + (False, None))
+    if compress and RECORD_CODEC and st in ('vs', 'ps', 'gs'):
+        packed = RECORD_CODEC.compress(rec)
+        head = bytes(code[:0x80]) if st == 'ps' else b''
+        if len(packed) + len(head) < len(ctl) + len(code):
+            return where, st, b'', head, meta + (True, packed)
+    return (where, st, bytes(ctl), bytes(code), meta + (True, None))
 
 class Shaders:
     """The shaders a scan finds, one entry per key as they come (entry): the readers append (where, stage, control, code) here as to a list, and a copy of a key already
@@ -242,6 +252,20 @@ class Shaders:
         for x in items: self.append(x)
     def __iadd__(self, items): self.extend(items); return self
     def __len__(self): return len(self.seen)
+
+class LastShaders(Shaders):
+    """Shaders whose last copy of a key counts, unchecked (main's and the host's saved shaders). A control section and a code area that come as views (ue_shaders: views of a mapped
+    archive) are kept as those views; what is computed from their bytes is computed from a copy that goes at once"""
+    def __init__(self, items=()): super().__init__(); self.extend(items)
+    def append(self, item):
+        where, st, ctl, code = item
+        c, k = bytes(ctl), bytes(code)
+        key = skey(c, k); self.seen.append((where, st, key))
+        # Mapped archive views already avoid an owned copy. Do not also retain a
+        # compressed record for the same shader when resumable scans are enabled.
+        mapped = isinstance(ctl, memoryview) and isinstance(code, memoryview)
+        v = entry(where, st, c, k, key, compress=not mapped)
+        self.uniq[key] = (where, st, ctl, code, v[4]) if mapped and v[4][2] else v   # v[4][2]: kept whole (KEEP)
 
 def check(where, st, ctl, code):
     """control section and code area consistent; returns the reason if not"""
@@ -4290,23 +4314,32 @@ def glslc_module(exefs):   # a module of the profile's that defines glslcCompile
         if m != 'main' and os.path.exists(p) and any(s == 'glslcCompile' and defined for s, defined, _ in nso_syms.dynsyms(nso_image(p))): return m
     return None
 
+def ue_archive(path):
+    """A decoded shader code archive for ue_shaders: a read-only map of the file, whose pages the system can drop and read again, and which goes with its last view. Read whole when it is
+    empty (no map can be; uepak.archive names it as damaged) or no file of its own (inside a RomFS image, a .nup or a direct NSP)"""
+    from romfs import mmap
+    with open(path, 'rb') as f: return mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) if isinstance(f.raw, io.FileIO) and os.path.getsize(path) else f.read()
+
 def ue_shaders(d, label):
     """An Unreal Engine shader code archive with every shader decoded (Octopath Traveler 0: the two .ushaderbytecode files of its pak, whose shaders are Oodle-compressed; the NSP script decodes them
     on the Mac with the game's own Oodle, uepak.py): each shader is an LSLG record holding one stage's code area and control section (uepak.lslg); the stage is the record's tag (SV vertex,
     SP pixel, SC compute), checked against the archive entry's frequency. The engine combines vertex and pixel shaders per draw, so they are paired as single-stage programs (separable_pairs).
     Unreal Engine 5.6 for the Switch 2 (Orbitals: SF_GLSL_SWITCH2 / SP_GLSL_SWITCH2) keeps NVN2 records with no LSLG in the archives, as 5.4's cooked packages do (uepak.sage_record): the stage is
-    then the record's own (nvn2_stage), checked against the frequency in Unreal Engine 5's numbering, where 1 and 2 are mesh and amplification (task) instead of hull and domain"""
-    a, out = uepak.archive(d), []
+    then the record's own (nvn2_stage), checked against the frequency in Unreal Engine 5's numbering, where 1 and 2 are mesh and amplification (task) instead of hull and domain.
+    A generator: one (where, stage, control section, code area) at a time, the last two as views of d. A list with a copy of every shader beside its archive ended the phone's split for memory
+    (issue #3889, DRAGON QUEST I & II HD-2D Remake: 138,645 shaders in three archives, 69,924 keys)"""
+    a, view = uepak.archive(d), memoryview(d)
+    def lies(at, s, part): at += s.index(part); return view[at:at + len(part)]   # part, bytes of the record s at at in d, as a view
     for i, (off, size, raw, fr) in enumerate(a['shaders']):
         if size != raw: red(f'{label}: shader {i} is still compressed (an archive the NSP script has not decoded)')
-        s = d[a['code'] + off:a['code'] + off + size]
+        at = a['code'] + off; s = d[at:at + size]
         rec = uepak.lslg(s)
         if not rec and not uepak.sage_record(s) and (bare := uepak.nvn_record(s)):   # LSLG's body without its front (uepak.nvn_record): the stage is the code's own
             ctl, code = bare; st = 'cs' if code[:4] == CS_MAGIC else sph_stage(code)
             if not st or uepak.FREQ.get(fr) != st: red(f'{label}: shader {i} is a {st} shader but has frequency {fr}')
             why = check(label, st, ctl, code)
             if why: red(f'{label}: shader {i} ({st}): {why}')
-            out.append((f'{label}#UE{i}', st, bytes(ctl), bytes(code)))
+            yield f'{label}#UE{i}', st, lies(at, s, ctl), lies(at, s, code)
             continue
         if not rec:
             sage = uepak.sage_record(s)
@@ -4315,14 +4348,13 @@ def ue_shaders(d, label):
             if st not in {0: ('vs',), 1: ('ms',), 2: ('ts',), 3: ('ps',), 4: ('gs',), 5: ('cs',)}.get(fr, ()): red(f'{label}: shader {i} is a {st} shader but has frequency {fr}')
             why = check(label, st, ctl, code)
             if why: red(f'{label}: shader {i} ({st}): {why}')
-            out.append((f'{label}#UE{i}', st, bytes(ctl), bytes(code)))
+            yield f'{label}#UE{i}', st, lies(at, s, ctl), lies(at, s, code)
             continue
         tag, ctl, code = rec; st = UE_TAG.get(tag)
         if not st or uepak.FREQ.get(fr) != st: red(f'{label}: shader {i} has tag {tag} but frequency {fr}')
         why = check(label, st, ctl, code)
         if why: red(f'{label}: shader {i} ({st}): {why}')
-        out.append((f'{label}#UE{i}', st, ctl, code))
-    return out
+        yield f'{label}#UE{i}', st, lies(at, s, ctl), lies(at, s, code)
 
 def mesh_facts(key, st, ctl, code, keys, mesh_pairs):
     """The translator's layout of an NVN2 task / mesh program (dmsh_xlate job "mesh", Ryujinx StructuredIr/MeshShaderInfo.cs; after azmasm/switch2mac nx2_split.py, MIT):
@@ -4661,7 +4693,7 @@ def uniq_keys(found):
     s = Shaders(); s.extend(found); return s.uniq
 
 def last_entries(found):   # {key: entry} of the last copy of each key, unchecked (main's and the host's saved shaders, as before)
-    return {k: entry(w, s, c, code, k) for w, s, c, code in found for k in [skey(c, code)]}
+    return LastShaders(found).uniq
 
 def nso_image(path):   # an NSO's image (dm/tools/nso.py); nso.Error (a ValueError) on a damaged file
     import nso
@@ -5138,6 +5170,7 @@ def main():
             if isinstance(e, MemoryError) or not ooz_split.fallback(): raise
             why = str(e) if isinstance(e, OozDiffers) else 'the split stopped: ' + (str(e).removeprefix('[RED] ') if isinstance(e, SystemExit) else f'{type(e).__name__}: {e}')[:500]
         if why is None: return save(out, paths)
+        out = None   # before the second split: not two splits' shaders at once, and no map of a decoded archive that ue_ondevice.decode is to replace
         oodle_close()
         ooz_split.off(why, prof, mains)
         save(*split_once())
@@ -5230,6 +5263,7 @@ def split_once():   # PEANUTS: was main(); its outputs are written by save
         # file (below): a saved copy has only the control bytes the host keeps, so a shader a file also holds takes the file's copy
         dumps += nvn_dumps(os.environ.get('DM_NVN_SHDUMP_DIR') or os.path.join(os.path.dirname(os.path.abspath(romfs)), 'nvn_shdump'))
         # Unreal Engine shader code archives decoded on the Mac (uepak.py): <version dir>/ue_shaders, or DM_UE_SHADERS; needed when the RomFS has Unreal paks
+        found = LastShaders(found)   # one entry a key from here on, as they come: an archive's shaders are never all copied out of it (ue_shaders)
         ued = os.environ.get('DM_UE_SHADERS') or os.path.join(os.path.dirname(os.path.abspath(romfs)), 'ue_shaders')
         names = sorted(f for f in os.listdir(ued) if f.endswith('.ushaderbytecode') and not f.startswith('._')) if os.path.isdir(ued) else []   # PEANUTS(upstream-candidate): AppleDouble metadata, not decoded shader archives
         v1_names = []
@@ -5237,6 +5271,7 @@ def split_once():   # PEANUTS: was main(); its outputs are written by save
             v1 = uepak.v1_archives(romfs, mains=[mainnso])
             for nm, b in v1: found += ue_shaders(b, f'/ue_shaders/{nm}')
             names = v1_names = [nm for nm, _ in v1]
+            v1 = b = None   # the decoded bytes stay only where an entry is a view of them
         if not names:
             # PEANUTS: test for the archive itself. IoStore can hold a library beside a pak containing only other assets.
             try: needs_archives = uepak.unreal_paks(romfs, inline=False, mains=[mainnso]) or uepak.io_shader_tocs(romfs)
@@ -5248,9 +5283,9 @@ def split_once():   # PEANUTS: was main(); its outputs are written by save
             if needs_archives and not names:
                 red(f'the RomFS has Unreal shader archives, but there are no decoded shader code archives in {ued} (the NSP script writes them)')
         for nm in names:
-            if nm not in v1_names: found += ue_shaders(open(os.path.join(ued, nm), 'rb').read(), f'/ue_shaders/{nm}')   # PEANUTS: v1_names were taken above
+            if nm not in v1_names: found += ue_shaders(ue_archive(os.path.join(ued, nm)), f'/ue_shaders/{nm}')   # PEANUTS: v1_names were taken above
         ue_archived = ue_archived or bool(names)   # PEANUTS
-        results.append(('main', last_entries(found), var_pairs(found), {}))
+        results.append(('main', found.uniq, var_pairs(found), {}))
     for i, romfs in enumerate(dlc_v):
         name = os.path.basename(os.path.normpath(romfs))
         index = dlc_n[i] if dlc_n is not None else (name.removesuffix('.img') if is_image(romfs) else name)
@@ -5552,13 +5587,23 @@ def split_tables(results, big, files, dumps, J, common, zdicts, cache, targeted=
         if (uniq or pr) and rel in scanned and rel not in holding_seen:
             holding_seen.add(rel); holding.append(rel)
         pairs.update(pr)
+        packed = []
         for key, v in uniq.items():
             if key in keys:
                 old = keys[key]
                 if old[4][0] != v[4][0]: red(f'key {key} is the same but the control section or code area differs ({v[0]} / {old[0]})')
-                if old[0].startswith('/aoc/') and not v[0].startswith('/aoc/'): per_src[group(old[0])] -= 1; keys[key] = v; per_src[group(v[0])] += 1
-                continue
+                if not old[0].startswith('/aoc/') or v[0].startswith('/aoc/'): continue
+                per_src[group(old[0])] -= 1
             keys[key] = v; per_src[group(v[0])] += 1
+            if v[4][3] is not None: packed.append(key)
+        # Keep one compressed buffer per input file. Hundreds of thousands of individual blocks fill
+        # Scudo's 1648 and 2096 byte classes on Android (#2637). Leave the originals in the checkpoint.
+        if len(packed) > 1:
+            buf = memoryview(b''.join(keys[k][4][3] for k in packed))
+            for k in packed:
+                where, st, ctl, code, (sig, problem, whole, block) = keys[k]
+                keys[k] = (where, st, ctl, code, (sig, problem, whole, buf[:len(block)]))
+                buf = buf[len(block):]
     for item in results: consume(item)
     del results
     # First pass: every file; Unity bundles carry type trees, and the Shader trees are collected on the way. Second pass: Unity serialized files without type trees are scanned again with the borrowed trees
@@ -5566,15 +5611,19 @@ def split_tables(results, big, files, dumps, J, common, zdicts, cache, targeted=
     pn = pnm.Context(common, zdicts, direct, KEEP, digest_sources(), ResultUnpickler) if pnm else None   # PEANUTS
     with pool(J, common, {}, zdicts, direct) as ex:   # PEANUTS: direct param above
         n = len(big) + len(files)
+        # The map alone can exceed the worker's spill budget. Returning 16 files together then holds hundreds of MiB
+        # of records per result (Overcooked: 639 MiB). Keep small-file scans batched and let a large targeted scan
+        # hand off and checkpoint each file independently.
+        chunk = 1 if targeted and cache and os.path.getsize(GAME.table('shader_map.tsv')) > SPILL else 16
         pooled(ex, big, n, cache=cache, sink=consume, workers=J)   # PEANUTS begin: the files with pn; when a file scanned to check differs, all of them scanned again
         if pn and not pn.off:
             try:
-                pooled(ex, files, n, len(big), chunk=16, cache=cache, pn=pn, sink=consume, workers=J)
+                pooled(ex, files, n, len(big), chunk=chunk, cache=cache, pn=pn, sink=consume, workers=J)
             except Exception as e:
                 if not (pnm and isinstance(e, pnm.Stale)): raise
-                pn.forget(cache); pooled(ex, files, n, len(big), chunk=16, cache=cache, sink=consume, workers=J)
+                pn.forget(cache); pooled(ex, files, n, len(big), chunk=chunk, cache=cache, sink=consume, workers=J)
         else:
-            pooled(ex, files, n, len(big), chunk=16, cache=cache, sink=consume, workers=J)   # PEANUTS end
+            pooled(ex, files, n, len(big), chunk=chunk, cache=cache, sink=consume, workers=J)   # PEANUTS end
     stage('sorting the shaders found')
     # PEANUTS: targeted, the second pass is tried too (Fire Emblem Engage's unity default resources borrow a tree the targeted bundles or KNOWN_TREES hold: the targeted scan was
     # abandoned for all 206,874 files); only a file still without a tree falls back, and the tables are compared with the profile's afterwards as always (profile_differs)
@@ -5654,9 +5703,13 @@ def write_outputs(t, pkg, mapout, factsout, pairsout, psopairsout):
     outs = {}; kept = 0
     try:
         for (name, *_), key in zip(t['rows'], t['order']):
-            _, _, ctl, code, (_, _, whole) = keys[key]
+            _, _, ctl, code, (_, _, whole, packed) = keys[key]
             if name not in outs: outs[name] = open(os.path.join(pkg, name), 'wb')
-            outs[name].write(package_record(ctl, code) if whole else EMPTY_RECORD); kept += whole
+            if packed is not None:
+                outs[name].write(RECORD_CODEC.decompress(packed))
+            else:
+                outs[name].write(package_record(ctl, code) if whole else EMPTY_RECORD)
+            kept += whole
     finally:
         for f in outs.values(): f.close()
     sel = os.path.join(pkg, 'selected.txt')   # the keys whose code the package holds (DM_SPLIT_SELECTED): the phone's shaders step splits again when its selection needs others
