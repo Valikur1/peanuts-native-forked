@@ -86,6 +86,7 @@
 #define DM_GAME_AUDIO_CLOCK_OWN (g_profile.audio_clock_own)   // PEANUTS: game.tsv audio_clock own (peanuts.c peanuts_tick: the audio follower counts no frames)
 #define DM_GAME_DEPTH_MODE ((int)g_profile.depth_mode)   // PEANUTS: game.tsv depth_mode: 0 not set, 1 gl (near = -w), 2 zero (near = 0) (vka_pso.c pcl_open, the first launch's shader parts)
 #define DM_GAME_MEM_FILEBACK (g_profile.mem_fileback)   // game.tsv mem_fileback on (vka_mem.c fb_kinds)
+#define DM_GAME_PART_EFFECTS (g_profile.part_effects)   // game.tsv part_effects: 0 off, 1 on, 2 events (vka_exec.c)
 #define DM_GAME_POOL_GIVEBACK_ASYNC (g_profile.pool_giveback_async)   // game.tsv pool_giveback async (vka_mem.c giveback_async)
 // END GENERATED: scalar-defines
 

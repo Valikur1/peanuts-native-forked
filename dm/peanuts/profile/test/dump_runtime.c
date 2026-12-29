@@ -72,6 +72,7 @@ int main(int argc, char **argv) {
     printf("audio_clock_own=%d\n", (int)p->audio_clock_own);
     printf("depth_mode=%d\n", (int)p->depth_mode);
     printf("mem_fileback=%d\n", (int)p->mem_fileback);
+    printf("part_effects=%d\n", (int)p->part_effects);
     printf("pool_giveback_async=%d\n", (int)p->pool_giveback_async);
 // END GENERATED: scalar-dump
     for (int i = 0; i < (int)p->nmod; i++) printf("modules[%d]=%s\n", i, p->modules[i]);

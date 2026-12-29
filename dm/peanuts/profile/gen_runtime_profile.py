@@ -60,6 +60,7 @@ SCALAR = {
     'AUDIO_CLOCK_OWN': ('audio_clock_own', 'int'),   # PEANUTS: peanuts.c peanuts_tick, the audio follower (game.tsv audio_clock own)
     'DEPTH_MODE': ('depth_mode', 'int'),   # PEANUTS: vka_pso.c pcl_open (game.tsv depth_mode: 0 not set, 1 gl, 2 zero)
     'MEM_FILEBACK': ('mem_fileback', 'int'),   # vka_mem.c fb_kinds (game.tsv mem_fileback)
+    'PART_EFFECTS': ('part_effects', 'int'),
     'POOL_GIVEBACK_ASYNC': ('pool_giveback_async', 'int'),   # vka_mem.c giveback_async (game.tsv pool_giveback)
 }
 # PRESENCE: macros header() emits only when the game.tsv key is set (optional; absent means "the host decides some other way", e.g. by SDK version).
@@ -105,6 +106,7 @@ LAYOUT = [
     ('depth_mode', 'u32'),   # PEANUTS
     ('mem_fileback', 'u32'),
     ('pool_giveback_async', 'u32'),
+    ('part_effects', 'u32'),
 ]
 
 
@@ -426,6 +428,7 @@ FIELD_NOTES = {
     'audio_clock_own': 'PEANUTS: game.tsv audio_clock own (peanuts.c peanuts_tick: the audio follower counts no frames)',
     'depth_mode': 'PEANUTS: game.tsv depth_mode: 0 not set, 1 gl (near = -w), 2 zero (near = 0) (vka_pso.c pcl_open, the first launch\'s shader parts)',
     'mem_fileback': 'game.tsv mem_fileback on (vka_mem.c fb_kinds)',
+    'part_effects': 'game.tsv part_effects: 0 off, 1 on, 2 events (vka_exec.c)',
     'pool_giveback_async': 'game.tsv pool_giveback async (vka_mem.c giveback_async)',
 }
 # Scalar macros whose call sites want an int (the field itself keeps its LAYOUT width): the #define casts, and the dump files print it as %d.

@@ -68,6 +68,7 @@ int main(void) {
     printf("audio_clock_own=%d\n", (int)DM_GAME_AUDIO_CLOCK_OWN);
     printf("depth_mode=%d\n", (int)DM_GAME_DEPTH_MODE);
     printf("mem_fileback=%d\n", (int)DM_GAME_MEM_FILEBACK);
+    printf("part_effects=%d\n", (int)DM_GAME_PART_EFFECTS);
     printf("pool_giveback_async=%d\n", (int)DM_GAME_POOL_GIVEBACK_ASYNC);
 // END GENERATED: scalar-dump
     { static const char *mods[] = DM_GAME_MODULES; for (int i = 0; i < DM_GAME_NMOD; i++) printf("modules[%d]=%s\n", i, mods[i]); }

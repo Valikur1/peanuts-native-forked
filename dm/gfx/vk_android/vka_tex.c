@@ -3319,6 +3319,7 @@ void vka_img_written_rect_at(vka_img *im, int color_level, uint32_t lv, uint32_t
     img_written_core(im, color_level, 1, &rc, file, line);
 }
 void vka_img_color_written_nobc_at(vka_img *im, int color_level, const char *file, int line) { img_written_core(im, color_level, 2, NULL, file, line); }   // PEANUTS
+int vka_tex_wb_pending(void) { pthread_mutex_lock(&g_tmu); int n = g_nwb; pthread_mutex_unlock(&g_tmu); return n; }
 void vka_tex_writeback(VkCommandBuffer cb) {
     pthread_mutex_lock(&g_tmu);
     int any = 0;

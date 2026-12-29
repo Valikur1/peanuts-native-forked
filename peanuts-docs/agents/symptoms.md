@@ -1263,3 +1263,5 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 - the TV latency calibration ("press A when you hear the fourth beat") ignores A. → [TV latency calibration's late, beat-timed listening window](../reference/game-state.md#tv-latency-calibrations-late-beat-timed-listening-window)
 - in a scripted run, a screen goes back by itself right after a confirm; the log shows `swkbd: … → no window, treated as cancel`. → [The software keyboard in scripted runs (`DM_KBD`)](../reference/game-state.md#the-software-keyboard-in-scripted-runs-dm_kbd)
 - a player join screen that ignores A (a character select with four "L + R to join" slots after the title). → [Player join screens (`hid::StartLrAssignmentMode`)](../reference/game-state.md#player-join-screens-hidstartlrassignmentmode)
+
+- (Android, Vulkan) a game waits for last-frame occlusion results although recording and GPU work fit the frame. → [Occlusion results that arrive only at the end of the frame (Android)](../reference/rendering.md#occlusion-results-that-arrive-only-at-the-end-of-the-frame-android)
