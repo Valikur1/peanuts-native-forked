@@ -167,7 +167,7 @@ class OcclusionFlush(unittest.TestCase):
 
     def test_flush_before_the_post_list_is_taken(self) -> None:   # the segment goes with this submission's fence, after the pass (and its query) ends
         source = SOURCE.read_text()
-        body = source[source.index('static uint64_t sub_commit('):]
+        body = source[source.index('static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal) {'):]
         body = body[:body.index('\n}\n')]
         flush = re.search(r'vka_rp_end\(\);\s*oq_flush\(\);', body)
         self.assertIsNotNone(flush, 'sub_commit: vka_rp_end then oq_flush')
