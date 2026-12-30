@@ -157,7 +157,8 @@ static void linked_draw(void) {   // a pipeline linked from parts, its optimized
 static void settle(int cs, int gfx) {   // until that many are done and nothing waits, or the deadline
     for (uint64_t t0 = now_ns(); now_ns() - t0 < (uint64_t)DEADLINE_S * 1000000000ull; usleep(2000)) {
         pthread_mutex_lock(&t_mu); int done = t_made[0] >= cs && t_made[1] >= gfx; pthread_mutex_unlock(&t_mu);
-        if (done && !vka_pso_waiting() && !atomic_load(&g_opt_waiting)) return;
+        pthread_mutex_lock(&g_opt_mu); uint64_t opt_waiting = g_opt_waiting; pthread_mutex_unlock(&g_opt_mu);
+        if (done && !vka_pso_waiting() && !opt_waiting) return;
     }
 }
 static int g_bad;
