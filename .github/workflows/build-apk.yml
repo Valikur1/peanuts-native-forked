@@ -102,6 +102,11 @@ jobs:
       - name: Check the v3.4 profiles and title list
         run: |
           set -euo pipefail
+          exec > >(tee "$RUNNER_TEMP/v34-checks.log") 2>&1
+          report_failure() {
+            python3 -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); t="\n".join(p.read_text(errors="replace").splitlines()[-35:]); print("::error title=Release checks failed::" + t.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A"))' "$RUNNER_TEMP/v34-checks.log"
+          }
+          trap report_failure ERR
           python3 -m pip install --disable-pip-version-check --quiet lz4==4.4.5
           test "$(cat FORKED-VERSION)" = v3.4
           python3 -m unittest dm.tools.tests.test_split_stream dm.tools.tests.test_split_ue_memory dm.tools.tests.test_scratch_keep dm.tools.tests.test_compute_lane_low_memory dm.tools.tests.test_vk_joined_submissions dm.tools.tests.test_vk_android_oq_flush
