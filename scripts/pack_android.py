@@ -137,7 +137,7 @@ def copy_counted(src, dst, what):
     stage(f'{what}: 0 of {total >> 20:,} MB')
     with open(src, 'rb') as i, open(dst, 'wb') as o:
         while b := i.read(8 << 20):
-            o.write(b); done += len(b)
+            o.write(b); o.flush(); os.fsync(o.fileno()); done += len(b)
             stage(f'{what}: {done >> 20:,} of {total >> 20:,} MB', 0.5)
     copy_time(src, dst)   # PEANUTS(upstream-candidate): not shutil.copystat, which stops on a microSD card (#495)
 

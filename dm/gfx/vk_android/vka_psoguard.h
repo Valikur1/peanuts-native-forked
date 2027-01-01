@@ -35,4 +35,13 @@ static inline size_t vkpg_absorb(const vkpg_inflight *f, uint64_t *list, size_t 
 }
 // 1 = stop the step: MemAvailable (MiB; 0 = not known) is under the floor (0 = no check)
 static inline int vkpg_low_mem(uint64_t avail_mb, uint64_t floor_mb) { return floor_mb && avail_mb && avail_mb < floor_mb; }
+// Background prefetch uses the same skip list and memory floor as startup preparation.
+enum { VKPG_PF_MAPS_BUDGET_PCT = 75 };
+static inline int vkpg_prep_maps_full(int maps, int max) { return maps > 0 && max > 0 && (uint64_t)maps * 100 >= (uint64_t)max * VKPG_PF_MAPS_BUDGET_PCT; }
+enum vkpg_pf_action { VKPG_PF_RUN, VKPG_PF_SKIP, VKPG_PF_STOP };
+static inline enum vkpg_pf_action vkpg_pf_check(const uint64_t *skip, size_t nskip, uint64_t h, uint64_t avail_mb, uint64_t floor_mb, int maps_full) {
+    if (vkpg_low_mem(avail_mb, floor_mb) || maps_full) return VKPG_PF_STOP;
+    if (nskip && vkpg_has(skip, nskip, h)) return VKPG_PF_SKIP;
+    return VKPG_PF_RUN;
+}
 #endif
