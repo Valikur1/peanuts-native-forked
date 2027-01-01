@@ -182,7 +182,9 @@ int main(int argc, char **argv) {
 
 
 def build(tmp, mem, fileback, wait):   # the harness over one version of the sources; wait: vka_filewait.h, None where there is none
-    sec = mem[mem.index('// ---------- File-backed pools (DM_MEM_FILEBACK'):]
+    sec = mem[mem.index('// ---------- File-backed pools (DM_MEM_FILEBACK'): ]
+    assert sec.endswith('\n#endif\n'), 'the Android translation unit must close its platform guard'
+    sec = sec[:-len('\n#endif\n')] + '\n'
     dele = re.search(r'^void mtl_pool_del\(const void \*mem\) \{\n.*?^\}\n', mem, re.S | re.M)[0]
     fwd = ''.join(m[0] + '\n' for m in re.finditer(r'^static (?:void fb_unwait\([^\n]*?\);|_Atomic int g_fbw_n;)', mem, re.M))
     pre = PRE.replace('@WAIT_H@', wait or '').replace('@RUN@', re.search(r'^typedef struct \{[^\n]*\} vkfb_run;', fileback, re.M)[0]).replace('@TAB@', fileback[re.search(r'^typedef struct \{[^\n]*\} vkfb_piece;', fileback, re.M).start():])
@@ -208,6 +210,9 @@ class FilebackWait(unittest.TestCase):
         e = {k: v for k, v in os.environ.items() if not k.startswith('DM_')} | {'DM_MEM_FILEBACK': '1', 'TMPDIR': self.tmp.name} | env
         r = subprocess.run([str(self.bin), name], capture_output=True, text=True, env=e, timeout=60)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_android_source_has_balanced_preprocessor_guard(self):
+        subprocess.run(['cc', '-fsyntax-only', str(VKA / 'vka_mem.c')], check=True)
 
     def test_unreal_pools_stay_anonymous(self):
         self.run_case('unreal')

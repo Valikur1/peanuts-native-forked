@@ -99,7 +99,7 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Check the v3.6 profiles and title list
+      - name: Check v3.6 profiles, title list and native regression fixtures
         run: |
           set -euo pipefail
           exec > >(tee "$RUNNER_TEMP/v36-checks.log") 2>&1
