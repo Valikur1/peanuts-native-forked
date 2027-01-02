@@ -1698,6 +1698,27 @@ static unsigned redirty_ids(vka_img *im) {   // the texture IDs registered with 
     }
     return nid;
 }
+// With g_tmu held, collect IDs for all marked candidates once. No registry entry or serial
+// mapping changes until the final eviction and all surviving candidates are unmarked.
+static struct { int id, next; } *g_idl; static int g_idlcap;   // (under g_tmu) an image's chain: from entry idl - 1 through next, up to -1
+static void vka_ids_collect(void) {
+    int n = 0;
+    for (int i = g_ntreg - 1; i >= 0; i--) {   // (from the end: a chain is in the registry's order)
+        const treg_ent *t = treg_at(i); int id = treg_id(i);
+        if (!t->t.serial || id >= TREG_GPU) continue;
+        smap_ent *e = map_get(t->t.serial);
+        if (!e || !e->im || !e->im->idl) continue;
+        if (n == g_idlcap) {
+            int cap = n ? n * 2 : 1024; void *p = realloc(g_idl, (size_t)cap * sizeof *g_idl);
+            if (!p) { dirty(&g_tdirty, &g_ntd, &g_tdcap, &g_tdflag, TREG_GPU, id); continue; }   // (no memory to list it: written again whether its image goes or stays)
+            g_idl = p; g_idlcap = cap;
+        }
+        g_idl[n].id = id; g_idl[n].next = e->im->idl; e->im->idl = ++n;
+    }
+}
+static void vka_ids_redirty(const vka_img *im) {
+    for (int j = im->idl; j > 0; j = g_idl[j - 1].next) dirty(&g_tdirty, &g_ntd, &g_tdcap, &g_tdflag, TREG_GPU, g_idl[j - 1].id);
+}
 static int img_rebase(vka_img *im, uint32_t base, VkCommandBuffer cb) {
     tex_t t = {0}; t.serial = im->serial; t.d = im->d; t.L = im->L; t.mem = (uint8_t *)im->mem; t.pool = (pool_t *)im->vpool;   // (the pool: a sparse residency image again)
     if (im->usage & VK_IMAGE_USAGE_STORAGE_BIT) t.d.flags |= NVN_TEXTURE_FLAGS_IMAGE;   // (made with storage use, or upgraded to it: its storage use and learned formats stay)
@@ -2252,7 +2273,7 @@ static void img_first_use(vka_img *im, const tex_t *t, VkCommandBuffer cb, int m
 
 static void img_evict_locked(vka_img *im) {
     if (!im) return;
-    redirty_ids(im);
+    if (im->idl) vka_ids_redirty(im); else redirty_ids(im);
     map_del_im(im);
     im->refs = 1;
     unref_locked(im);
@@ -2443,7 +2464,7 @@ static void vka_tex_prune_locked(void) {
     // (im->bytes 0, its bytes the shared allocation's, counted once in total_bytes and released with the last image of its create info) is not predicted here: it is never
     // in the working set either (that exclusion ran above), and the working set is what this guard protects. The prerequisite is vktl_sub's: a lone image is the whole cache
     uint64_t last_age = 0;
-    int cut = 0;
+    int cut = 0, listed = 0;
     for (int k = 0; k < nc && total_bytes > target; k++) {
         if (budget_ns && vktl_budget_spent(budget_ns, k, prune_ns + (now_ns() - t_prune))) { cut = 1; break; }
         if (vktl_guard_ws(&cfg, pinned, total_bytes, (uint64_t)c[k].im->bytes, g_img_ws)) continue;
@@ -2453,10 +2474,12 @@ static void vka_tex_prune_locked(void) {
             if (atomic_fetch_add(&ng, 1) < 8) VRED("image cache: GPU-written image serial %llu %ux%u format %#x evicted under memory pressure: it is made again empty when the game uses it",
                                                    (unsigned long long)c[k].im->serial, c[k].im->w, c[k].im->h, c[k].im->d.format);
         }
-        img_evict_locked(c[k].im);
+        if (!listed) { listed = 1; for (int j = k; j < nc; j++) c[j].im->idl = -1; vka_ids_collect(); }
+        img_evict_locked(c[k].im); c[k].im = NULL;
         uint64_t after = g_img_bytes + vka_imem_zbytes(), b = before > after ? before - after : 0;
         pruned++; bytes_freed += b; total_bytes = after; last_age = cur_frame - c[k].last;   // (skipped candidates break the array's order: not c[pruned - 1])
     }
+    if (listed) for (int k = 0; k < nc; k++) if (c[k].im) c[k].im->idl = 0;
     if (budget_ns) { prune_ns += now_ns() - t_prune; g_prune_more = cut; }
     g_img_evict_n += (uint64_t)pruned; g_img_evict_b += bytes_freed;
     if (pruned) {
@@ -3035,6 +3058,7 @@ static void img_dead_sweep_locked(uint64_t cur_frame) {
     }
     if (!nd) return;
     uint64_t before = g_img_bytes + vka_imem_zbytes();
+    if (on) { for (int i = 0; i < nd; i++) dead[i]->idl = -1; vka_ids_collect(); }   // (one walk of the texture registry for all of them)
     if (on) for (int i = 0; i < nd; i++) img_evict_locked(dead[i]);   // (collected first: an eviction changes g_live)
     uint64_t after = g_img_bytes + vka_imem_zbytes();
     if (on) { g_img_evict_n += (uint64_t)nd; g_img_evict_b += before > after ? before - after : 0; }
